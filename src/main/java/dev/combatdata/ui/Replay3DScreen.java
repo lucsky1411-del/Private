@@ -75,11 +75,29 @@ public final class Replay3DScreen extends Screen {
     private float sensitivity = 0.4f;
     private int sx, sw, sy;
 
+    // Analysis: event list with details, trails, spacing, hit markers; camera keyframes like a video editor.
+    private final List<ReplayAnalysis.Item> items;
+    private final CameraPath path = new CameraPath();
+    private boolean analysis = true, trails = true, spacing = true, pathPlaying;
+    private int selected = -1, listScroll;
+    private int panelX, panelY, panelW, panelH;
+    private List<Replay3DState.Quad> fluidQuads = List.of();
+    private double[] lastCam = new double[3];
+    private float[] lastRot = new float[2];
+    private static final long TRAIL_MS = 1500, MARK_MS = 700;
+    /** Width of the 3D view: the analysis panel gets its own column so it never covers the fight. */
+    private int viewW;
+
+    private int panelWidth() {
+        return Math.max(170, Math.min(240, (int) (width / 3.5)));
+    }
+
     public Replay3DScreen(Screen parent, Recording rec, long startT) {
         super(Component.literal("Combat Data 3D"));
         this.parent = parent;
         this.model = new Replay3D(rec);
         follow = model.self();
+        items = ReplayAnalysis.items(model);
         // The player's own settings: field of view; textures come from the active resource packs anyway.
         var opts = Minecraft.getInstance().options;
         fov = opts.fov().get();
@@ -138,7 +156,17 @@ public final class Replay3DScreen extends Screen {
         moveFree(dt);
         double[] camPos = new double[3];
         float[] camRot = new float[2];
-        camera(camPos, camRot);
+        CameraPath.Key pk = pathPlaying && path.usable() ? path.at(time) : null;
+        if (pathPlaying && playing && time >= path.end()) playing = false;
+        if (pk != null) {
+            camPos[0] = pk.x();
+            camPos[1] = pk.y();
+            camPos[2] = pk.z();
+            camRot[0] = pk.yaw();
+            camRot[1] = pk.pitch();
+        } else camera(camPos, camRot);
+        lastCam = camPos;
+        lastRot = camRot;
         List<AvatarRenderState> avatars = new ArrayList<>();
         List<Replay3DState.Line> lines = new ArrayList<>();
         for (UUID id : model.playersAt(time)) {
@@ -155,8 +183,17 @@ public final class Replay3DScreen extends Screen {
             if (aimRays && !hidden) look(lines, p);
         }
         attackRays(lines);
-        g.guiRenderState.submitPicturesInPictureState(new Replay3DState(0, 0, width, height, null,
-                new Replay3DState.Scene(camPos[0], camPos[1], camPos[2], camRot[0], camRot[1], fov, avatars, blocks(), lines)));
+        if (trails) trails(lines);
+        UUID other = follow == null ? null : ReplayAnalysis.nearest(model, follow, time);
+        if (spacing && other != null) spacingLine(lines, follow, other);
+        List<Replay3DState.BlockDraw> bd = blocks();
+        List<Replay3DState.Quad> quads = new ArrayList<>(fluidQuads);
+        hitMarkers(quads);
+        viewW = analysis && hud ? width - panelWidth() - 8 : width;
+        g.guiRenderState.submitPicturesInPictureState(new Replay3DState(0, 0, viewW, height, null,
+                new Replay3DState.Scene(camPos[0], camPos[1], camPos[2], camRot[0], camRot[1], fov, avatars, bd, lines, quads)));
+        labels(ui, other);
+        if (cam == Cam.FIRST && pk == null) heldItem(ui);
         if (hud) hud(ui);
         else ui.text(t("H — показать интерфейс", "H — show interface", "H — Oberfläche zeigen"), 6, 6, 0xC0FFFFFF);
         ui.drawTip(width, height);
@@ -349,6 +386,7 @@ public final class Replay3DScreen extends Screen {
             if (s != null && !s.isAir()) states.put(e.getKey(), s);
         }
         List<Replay3DState.BlockDraw> out = new ArrayList<>();
+        fluidQuads = fluids(states);
         for (Map.Entry<Long, BlockState> e : states.entrySet()) {
             long k = e.getKey();
             int x = Replay3D.keyX(k), y = Replay3D.keyY(k), z = Replay3D.keyZ(k);
@@ -419,7 +457,13 @@ public final class Replay3DScreen extends Screen {
         Draw.round(g, 4, 4, tw, 14, 3, 0xB0000000);
         ui.text(title, 9, 7, 0xFFFFFFFF);
         players(ui, 4, 22);
-        moment(ui);
+        combo(ui);
+        if (analysis) panel(ui);
+        else moment(ui);
+        if (pathPlaying) {
+            String n = t("Камерный путь", "Camera path", "Kamerafahrt") + " · " + path.keys().size() + t(" ключей", " keys", " Keys");
+            ui.textCenter(n, viewW / 2, 22, 0xFFFFD050);
+        }
         if (!model.hasTerrain()) {
             String n = t("Блоки не записаны: видны только игроки", "Blocks not recorded: only players are shown", "Blöcke nicht aufgenommen: nur Spieler sichtbar");
             Draw.round(g, width / 2 - font.width(n) / 2 - 5, 4, font.width(n) + 10, 14, 3, 0xB0000000);
@@ -447,6 +491,11 @@ public final class Replay3DScreen extends Screen {
         x = place(ui, x, y, right, spd, Ui.Kind.SECONDARY, () -> speed = (speed + 1) % SPEEDS.length);
         x = place(ui, x, y, right, t("Камера: ", "Camera: ", "Kamera: ") + camName(), Ui.Kind.SECONDARY, this::nextCam);
         x = place(ui, x, y, right, t("Игрок ›", "Player ›", "Spieler ›"), Ui.Kind.GHOST, this::nextPlayer);
+        x = place(ui, x, y, right, t("Анализ", "Analysis", "Analyse") + (analysis ? " ✔" : ""), analysis ? Ui.Kind.PRIMARY : Ui.Kind.SECONDARY,
+                () -> analysis = !analysis);
+        x = place(ui, x, y, right, "+ Key", Ui.Kind.GHOST, this::addKey);
+        if (path.usable()) x = place(ui, x, y, right, pathPlaying ? t("Путь ■", "Path ■", "Fahrt ■") : t("Путь ▶", "Path ▶", "Fahrt ▶"),
+                Ui.Kind.SECONDARY, this::togglePath);
         String hb = t("Хитбоксы", "Hitboxes", "Hitboxen"), ar = t("Лучи", "Rays", "Strahlen");
         if (x + font.width(hb) + font.width(ar) + 28 <= right) {
             ui.chip(x, y + 2, font.width(hb) + 12, hb, hitboxes, () -> hitboxes = !hitboxes);
@@ -454,9 +503,9 @@ public final class Replay3DScreen extends Screen {
             ui.chip(x, y + 2, font.width(ar) + 12, ar, aimRays, () -> aimRays = !aimRays);
         }
         timeline(ui, 6, height - BAR_H + 2, width - 12);
-        String keys = t("пробел ▶ · ←/→ 5 с · ,/. тик · [ ] скорость · N/M раунд · C камера · V игрок · WASD/E/Q свободная · мышь: поворот · колесо: зум · O/J/H",
-                "space ▶ · ←/→ 5 s · ,/. tick · [ ] speed · N/M round · C camera · V player · WASD/E/Q free cam · drag: look · wheel: zoom · O/J/H",
-                "Leertaste ▶ · ←/→ 5 s · ,/. Tick · [ ] Tempo · N/M Runde · C Kamera · V Spieler · WASD/E/Q frei · Ziehen: Blick · Mausrad: Zoom · O/J/H");
+        String keys = t("пробел ▶ · ←/→ 5 с · ,/. тик · [ ] скорость · N/M раунд · C камера · V игрок · Tab анализ · ↑/↓ события · T следы · G дистанция · K ключ, P путь · O/J/H",
+                "space ▶ · ←/→ 5 s · ,/. tick · [ ] speed · N/M round · C camera · V player · Tab analysis · ↑/↓ events · T trails · G spacing · K key, P path · O/J/H",
+                "Leertaste ▶ · ←/→ 5 s · ,/. Tick · [ ] Tempo · N/M Runde · C Kamera · V Spieler · Tab Analyse · ↑/↓ Ereignisse · T Spuren · G Abstand · K Key, P Fahrt · O/J/H");
         ui.text(Draw.ellipsize(font, keys, width - 12), 6, y - 14, 0xD0FFFFFF);
     }
 
@@ -484,8 +533,16 @@ public final class Replay3DScreen extends Screen {
             if (p == null) continue;
             String name = model.name(id);
             boolean me = id.equals(model.self()), fol = id.equals(follow);
-            int w = 120;
+            int w = 160;
             Draw.round(ui.g, x, y, w, 20, 3, fol ? 0xD0303030 : 0xB0000000);
+            List<String> eq = model.equipAt(id, time);
+            ItemStack main = item(eq, EquipEvent.MAIN), off = item(eq, EquipEvent.OFF);
+            ui.g.pose().pushMatrix();
+            ui.g.pose().translate(x + w + 2, y + 2);
+            ui.g.pose().scale(1f);
+            if (!main.isEmpty()) ui.g.renderItem(main, 0, 0);
+            if (!off.isEmpty()) ui.g.renderItem(off, 17, 0);
+            ui.g.pose().popMatrix();
             ui.text(Draw.ellipsize(font, name, w - 40), x + 5, y + 3, me ? 0xFF55FF55 : 0xFFFF7070);
             if (Float.isFinite(p.health())) {
                 ui.textRight(Fmt.num(p.health() / 2.0, 1) + "❤", x + w - 5, y + 3, 0xFFFFFFFF);
@@ -494,6 +551,7 @@ public final class Replay3DScreen extends Screen {
                 ui.g.fill(x + 5, y + 14, x + 5 + hw, y + 16, p.health() > 10 ? 0xFF55DD55 : p.health() > 5 ? 0xFFFFC040 : 0xFFFF4040);
             }
             ui.click(x, y, w, 20, () -> follow = id);
+            if (ui.hover(x, y, w, 20)) ui.tooltip(t("Клик: следить за игроком", "Click: follow this player", "Klick: diesem Spieler folgen"));
             y += 23;
         }
     }
@@ -528,6 +586,14 @@ public final class Replay3DScreen extends Screen {
             int px = sx + (int) ((r.to() - s) * sw / len);
             g.fill(px, sy - 5, px + 1, sy + 9, 0xFFFFFFFF);
         }
+        for (CameraPath.Key k : path.keys()) {
+            if (k.t() < s || k.t() > model.end()) continue;
+            int px = sx + (int) ((k.t() - s) * sw / len);
+            g.fill(px - 2, sy - 6, px + 3, sy - 3, 0xFFFFD050);
+        }
+        long[] rb = ReplayAnalysis.roundBounds(model, time);
+        int r0 = sx + (int) ((rb[0] - s) * sw / len), r1 = sx + (int) ((rb[1] - s) * sw / len);
+        g.fill(r0, sy + 9, Math.max(r0 + 1, r1), sy + 10, 0x90FFFFFF);
         int kx = sx + (int) ((time - s) * sw / len);
         g.fill(sx, sy, kx, sy + 4, Theme.ACCENT);
         Draw.circle(g, kx - 4, sy - 2, 9, scrubbing ? 0xFFFFFFFF : Theme.ACCENT);
@@ -633,10 +699,285 @@ public final class Replay3DScreen extends Screen {
         if (cam == Cam.FREE || cam == Cam.ORBIT) cam = Cam.THIRD;
     }
 
+    // ---------------------------------------------------------------- analysis
+
+    private void addKey() {
+        path.add(new CameraPath.Key(time, lastCam[0], lastCam[1], lastCam[2], lastRot[0], lastRot[1]));
+    }
+
+    /** Plays the camera path from its first key; the free camera continues from where the path ends. */
+    private void togglePath() {
+        if (!path.usable()) return;
+        pathPlaying = !pathPlaying;
+        if (pathPlaying) {
+            time = path.start();
+            playing = true;
+        } else {
+            CameraPath.Key k = path.at(time);
+            freeX = k.x();
+            freeY = k.y();
+            freeZ = k.z();
+            freeYaw = k.yaw();
+            freePitch = k.pitch();
+            cam = Cam.FREE;
+        }
+    }
+
+    private void selectRel(int d) {
+        if (items.isEmpty()) return;
+        int i = selected < 0 ? nearestItem() : Math.max(0, Math.min(items.size() - 1, selected + d));
+        select(i);
+    }
+
+    private int nearestItem() {
+        int best = 0;
+        for (int i = 0; i < items.size(); i++) if (items.get(i).t() <= time) best = i;
+        return best;
+    }
+
+    /** Jumps to an event: half a second before it, paused, so the moment can be watched. */
+    private void select(int i) {
+        selected = i;
+        listScroll = Math.max(0, i - 3);
+        playing = false;
+        pathPlaying = false;
+        seek(items.get(i).t() - 500);
+    }
+
+    private static int kindColor(ReplayAnalysis.Kind k) {
+        return switch (k) {
+            case HIT -> 0xFF55FF55;
+            case MISS -> 0xFFFFA040;
+            case UNCONFIRMED -> 0xFFAAAAAA;
+            case TAKEN -> 0xFFFF5555;
+            case ACTION -> 0xFFC8A0FF;
+        };
+    }
+
+    /** Right panel: round summary, then every event (click to jump), the selected one with its details. */
+    private void panel(Ui ui) {
+        var g = ui.g;
+        panelW = panelWidth();
+        panelX = width - panelW - 4;
+        panelY = 4;
+        panelH = height - BAR_H - 18 - 12 - panelY;
+        g.fill(viewW, 0, width, height, 0xFF101418);
+        Draw.round(g, panelX, panelY, panelW, panelH, 4, 0xFF1C2228);
+        int x = panelX + 6, y = panelY + 5, w = panelW - 12;
+        ReplayAnalysis.RoundSummary r = ReplayAnalysis.round(model, time);
+        ui.text(Theme.head(t("Раунд ", "Round ", "Runde ") + r.index() + " / " + r.count()), x, y, 0xFFFFFFFF);
+        ui.info(x + w - Ui.INFO, y - 1, t("Сводка текущего раунда. Цвет значения = источник: зелёный наблюдено, синий рассчитано, жёлтый оценка.",
+                "Summary of the current round. Value color = source: green observed, blue calculated, yellow estimated.",
+                "Zusammenfassung der aktuellen Runde. Farbe = Quelle: grün beobachtet, blau berechnet, gelb geschätzt."));
+        y += 12;
+        if (r.result() != null) {
+            ui.text(Draw.ellipsize(font, r.result(), w), x, y, r.result().startsWith(t("победа", "won", "gewonnen")) ? 0xFF55FF55 : 0xFFFF7070);
+            y += 11;
+        }
+        y = kv(ui, x, y, w, t("Попадания / удары", "Hits / swings", "Treffer / Schläge"), r.hits() + " / " + r.attacks()
+                + (r.attacks() > 0 ? "  (" + Math.round(r.accuracyPct()) + "%)" : ""), 0xFF55FF55);
+        y = kv(ui, x, y, w, t("Получено ударов", "Hits taken", "Treffer kassiert"), String.valueOf(r.taken()), 0xFF55FF55);
+        y = kv(ui, x, y, w, t("Лучшее комбо / криты", "Best combo / crits", "Beste Combo / Krits"), r.maxCombo() + " / " + r.crits(), 0xFF55FF55);
+        y = kv(ui, x, y, w, t("Средняя дистанция", "Mean reach", "Ø Reichweite"), Double.isNaN(r.reachMean()) ? "—" : Fmt.num(r.reachMean(), 2), 0xFF6FA8FF);
+        if (r.totemsYou() + r.totemsThem() + r.pearlsYou() + r.pearlsThem() + r.potsYou() + r.potsThem() > 0) {
+            y = kv(ui, x, y, w, t("Тотемы / жемчуг / зелья (вы|они)", "Totems / pearls / pots (you|them)", "Totems / Perlen / Tränke (du|Gegner)"),
+                    r.totemsYou() + "|" + r.totemsThem() + "  " + r.pearlsYou() + "|" + r.pearlsThem() + "  " + r.potsYou() + "|" + r.potsThem(), 0xFF55FF55);
+        }
+        y += 4;
+        g.fill(x, y, x + w, y + 1, 0x50FFFFFF);
+        y += 4;
+        ui.text(Theme.head(t("События", "Events", "Ereignisse")), x, y, 0xFFFFFFFF);
+        ui.textRight(t("↑/↓ · клик", "↑/↓ · click", "↑/↓ · Klick"), x + w, y, 0xFF909090);
+        y += 12;
+        int bottom = panelY + panelH - 4;
+        // Keep the current moment in view while playing.
+        int cur = nearestItem();
+        int rows = Math.max(1, (bottom - y) / 11 - (selected >= 0 ? items.get(selected).details().size() : 0));
+        if (playing) listScroll = Math.max(0, cur - rows / 2);
+        listScroll = Math.max(0, Math.min(listScroll, Math.max(0, items.size() - rows)));
+        for (int i = listScroll; i < items.size() && y + 10 <= bottom; i++) {
+            ReplayAnalysis.Item it = items.get(i);
+            boolean sel = i == selected, past = it.t() <= time;
+            if (sel) g.fill(x - 2, y - 1, x + w + 2, y + 10, 0x50FFFFFF);
+            else if (i == cur) g.fill(x - 2, y - 1, x + w + 2, y + 10, 0x25FFFFFF);
+            String tm = shortTime(it.t());
+            ui.text(tm, x, y, past ? 0xFFB0B0B0 : 0xFF707070);
+            int tx = x + font.width("00:00.0") + 4;
+            ui.text(Draw.ellipsize(font, it.text(), x + w - tx - 8), tx, y, kindColor(it.kind()));
+            Draw.circle(g, x + w - 5, y + 1, 5, StatsView.evidenceColor(it.evidence()));
+            final int idx = i;
+            ui.click(x - 2, y - 1, w + 4, 11, () -> select(idx));
+            y += 11;
+            if (sel) {
+                for (String d : it.details()) {
+                    if (y + 10 > bottom) break;
+                    ui.text(Draw.ellipsize(font, d, w - 10), x + 8, y, 0xFFDDDDDD);
+                    y += 11;
+                }
+            }
+        }
+    }
+
+    /** First person: the followed player's held item at the bottom right, bobbing with the swing. */
+    private void heldItem(Ui ui) {
+        PoseEvent.Pose p = follow == null ? null : model.poseAt(follow, time);
+        if (p == null) return;
+        ItemStack main = item(model.equipAt(follow, time), EquipEvent.MAIN);
+        if (main.isEmpty()) return;
+        float swing = (float) Math.sin(Math.min(1, p.swing()) * Math.PI);
+        float scale = Math.max(3f, height / 70f);
+        ui.g.pose().pushMatrix();
+        ui.g.pose().translate(viewW * 0.72f - swing * 30, height - BAR_H - 30 - 16 * scale + swing * 20);
+        ui.g.pose().scale(scale);
+        ui.g.renderItem(main, 0, 0);
+        ui.g.pose().popMatrix();
+    }
+
+    private static String shortTime(long ms) {
+        long s = ms / 1000;
+        return String.format(java.util.Locale.ROOT, "%d:%02d.%d", s / 60, s % 60, (ms % 1000) / 100);
+    }
+
+    private int kv(Ui ui, int x, int y, int w, String label, String value, int color) {
+        int vw = font.width(value);
+        ui.text(Draw.ellipsize(font, label, w - vw - 6), x, y, 0xFFB0B0B0);
+        ui.textRight(value, x + w, y, color);
+        return y + 11;
+    }
+
+    /** Running combo, big, while it lasts. */
+    private void combo(Ui ui) {
+        int c = ReplayAnalysis.comboAt(model, time);
+        if (c < 2) return;
+        String s = c + " " + t("комбо", "combo", "Combo");
+        ui.g.pose().pushMatrix();
+        ui.g.pose().translate(viewW / 2f, height * 0.62f);
+        ui.g.pose().scale(1.5f);
+        ui.textCenter(s, 0, 0, c >= 5 ? 0xFFFFD050 : 0xFFFFFFFF);
+        ui.g.pose().popMatrix();
+    }
+
+    /** Last 1.5 s of movement of every player, at the feet. */
+    private void trails(List<Replay3DState.Line> out) {
+        for (UUID id : model.playersAt(time)) {
+            int color = id.equals(model.self()) ? 0xC055FF55 : 0xC0FF5555;
+            PoseEvent.Pose prev = null;
+            for (long t = time - TRAIL_MS; t <= time; t += 50) {
+                PoseEvent.Pose p = model.poseAt(id, t);
+                if (p != null && prev != null) out.add(new Replay3DState.Line(prev.x(), prev.y() + 0.05, prev.z(), p.x(), p.y() + 0.05, p.z(), color));
+                prev = p;
+            }
+        }
+    }
+
+    /** Line between the followed player and the nearest other one at waist height; colored by range. */
+    private void spacingLine(List<Replay3DState.Line> out, UUID a, UUID b) {
+        PoseEvent.Pose p = model.poseAt(a, time), q = model.poseAt(b, time);
+        if (p == null || q == null) return;
+        double d = ReplayAnalysis.spacing(model, a, b, time);
+        out.add(new Replay3DState.Line(p.x(), p.y() + 0.9, p.z(), q.x(), q.y() + 0.9, q.z(), spacingColor(d)));
+    }
+
+    private static int spacingColor(double d) {
+        return d <= 3.0 ? 0xFF55FF55 : d <= 3.5 ? 0xFFFFC040 : 0xFFAAAAAA;
+    }
+
+    /** A flash where a hit landed: a square on the target's hitbox side, fading out. */
+    private void hitMarkers(List<Replay3DState.Quad> out) {
+        UUID me = model.self();
+        for (AttackEvent a : model.attacks()) {
+            if (a.t() > time || time - a.t() > MARK_MS || a.outcome() != Outcome.HIT_CONFIRMED) continue;
+            marker(out, a.target(), me, a.t(), a.type() == HitType.CRIT ? 0xFFFFD050 : 0xFF55FF55);
+        }
+        for (IncomingHitEvent h : model.incoming()) {
+            if (h.t() > time || time - h.t() > MARK_MS || h.attacker() == null) continue;
+            marker(out, me, h.attacker(), h.t(), 0xFFFF5555);
+        }
+    }
+
+    private void marker(List<Replay3DState.Quad> out, UUID target, UUID from, long at, int color) {
+        PoseEvent.Pose p = target == null ? null : model.poseAt(target, time), f = from == null ? null : model.poseAt(from, time);
+        if (p == null) return;
+        double dx = f == null ? 0 : f.x() - p.x(), dz = f == null ? 1 : f.z() - p.z(), len = Math.max(1e-6, Math.hypot(dx, dz));
+        dx /= len;
+        dz /= len;
+        double cx = p.x() + dx * 0.31, cz = p.z() + dz * 0.31, cy = p.y() + 1.2, r = 0.22;
+        double px = -dz * r, pz = dx * r;
+        int alpha = (int) (0xC0 * (1 - (time - at) / (double) MARK_MS));
+        int c = (alpha << 24) | (color & 0xFFFFFF);
+        out.add(new Replay3DState.Quad(new double[]{cx - px, cy - r, cz - pz, cx + px, cy - r, cz + pz, cx + px, cy + r, cz + pz, cx - px, cy + r, cz - pz}, c));
+    }
+
+    /** Water and lava as see-through surfaces: the replay has no world to run the fluid renderer in. */
+    private List<Replay3DState.Quad> fluids(Map<Long, BlockState> states) {
+        List<Replay3DState.Quad> out = new ArrayList<>();
+        for (Map.Entry<Long, BlockState> e : states.entrySet()) {
+            var fs = e.getValue().getFluidState();
+            if (fs.isEmpty() || e.getValue().getRenderShape() == net.minecraft.world.level.block.RenderShape.MODEL) continue;
+            long k = e.getKey();
+            int x = Replay3D.keyX(k), y = Replay3D.keyY(k), z = Replay3D.keyZ(k);
+            boolean lava = fs.is(net.minecraft.tags.FluidTags.LAVA);
+            int color = lava ? 0xF0E0661A : 0x993F76E4;
+            BlockState above = states.get(Replay3D.key(x, y + 1, z));
+            boolean sameAbove = above != null && above.getFluidState().getType().isSame(fs.getType());
+            double h = sameAbove ? 1.0 : Math.max(0.1, fs.getOwnHeight());
+            if (!sameAbove) out.add(new Replay3DState.Quad(new double[]{x, y + h, z, x + 1, y + h, z, x + 1, y + h, z + 1, x, y + h, z + 1}, color));
+            for (Direction d : Direction.Plane.HORIZONTAL) {
+                BlockState n = states.get(Replay3D.key(x + d.getStepX(), y, z + d.getStepZ()));
+                if (n != null && (n.isSolidRender() || n.getFluidState().getType().isSame(fs.getType()))) continue;
+                double x0 = x + (d.getStepX() > 0 ? 1 : 0), z0 = z + (d.getStepZ() > 0 ? 1 : 0);
+                double x1 = d.getStepX() == 0 ? x0 + 1 : x0, z1 = d.getStepZ() == 0 ? z0 + 1 : z0;
+                out.add(new Replay3DState.Quad(new double[]{x0, y, z0, x1, y, z1, x1, y + h, z1, x0, y + h, z0}, color));
+            }
+        }
+        return out;
+    }
+
+    /** World point to GUI coordinates with the same camera as the 3D view; null when behind the camera. */
+    private int[] project(double x, double y, double z) {
+        org.joml.Matrix4f proj = new org.joml.Matrix4f().perspective(fov * (float) (Math.PI / 180), viewW / (float) height, 0.05f, 512f);
+        org.joml.Quaternionf rot = Replay3DRenderer.rotation(lastRot[0], lastRot[1]).conjugate();
+        org.joml.Vector3f v = new org.joml.Vector3f((float) (x - lastCam[0]), (float) (y - lastCam[1]), (float) (z - lastCam[2]));
+        rot.transform(v);
+        org.joml.Vector4f c = proj.transform(new org.joml.Vector4f(v, 1f));
+        if (c.w <= 0.05f) return null;
+        int sxp = (int) ((c.x / c.w + 1) / 2 * viewW);
+        return sxp < 0 || sxp > viewW ? null : new int[]{sxp, (int) ((1 - c.y / c.w) / 2 * height)};
+    }
+
+    /** Text in the scene: spacing distance and the reach of fresh hits, placed by projecting into the view. */
+    private void labels(Ui ui, UUID other) {
+        if (!hud) return;
+        if (spacing && other != null && follow != null) {
+            PoseEvent.Pose p = model.poseAt(follow, time), q = model.poseAt(other, time);
+            double d = ReplayAnalysis.spacing(model, follow, other, time);
+            if (p != null && q != null && Double.isFinite(d)) {
+                int[] s = project((p.x() + q.x()) / 2, (p.y() + q.y()) / 2 + 1.1, (p.z() + q.z()) / 2);
+                if (s != null) tag(ui, Fmt.num(d, 2) + t(" бл.", " bl.", " Bl."), s[0], s[1], spacingColor(d));
+            }
+        }
+        for (AttackEvent a : model.attacks()) {
+            if (a.t() > time || time - a.t() > MARK_MS || a.outcome() != Outcome.HIT_CONFIRMED || !Double.isFinite(a.reach())) continue;
+            PoseEvent.Pose p = model.poseAt(a.target(), time);
+            if (p == null) continue;
+            int[] s = project(p.x(), p.y() + 2.3, p.z());
+            if (s != null) tag(ui, Fmt.num(a.reach(), 2) + (a.type() == HitType.CRIT ? " crit" : ""), s[0], s[1], a.type() == HitType.CRIT ? 0xFFFFD050 : 0xFF55FF55);
+        }
+    }
+
+    private void tag(Ui ui, String text, int x, int y, int color) {
+        int w = font.width(text) + 6;
+        Draw.round(ui.g, x - w / 2, y - 2, w, 11, 2, 0xB0000000);
+        ui.textCenter(text, x, y, color);
+    }
+
     /** Development screenshots: 1 first person, 2 overview, 3 free, 4 behind again with hidden HUD. */
     public void devCamera(int shot) {
         switch (shot) {
-            case 1 -> cam = Cam.FIRST;
+            case 1 -> {
+                cam = Cam.FIRST;
+                selectRel(1);
+            }
             case 2 -> cam = Cam.ORBIT;
             case 3 -> nextCam();
             default -> {
@@ -664,6 +1005,17 @@ public final class Replay3DScreen extends Screen {
             case GLFW.GLFW_KEY_O -> hitboxes = !hitboxes;
             case GLFW.GLFW_KEY_J -> aimRays = !aimRays;
             case GLFW.GLFW_KEY_H, GLFW.GLFW_KEY_F1 -> hud = !hud;
+            case GLFW.GLFW_KEY_TAB -> analysis = !analysis;
+            case GLFW.GLFW_KEY_T -> trails = !trails;
+            case GLFW.GLFW_KEY_G -> spacing = !spacing;
+            case GLFW.GLFW_KEY_K -> addKey();
+            case GLFW.GLFW_KEY_P -> togglePath();
+            case GLFW.GLFW_KEY_BACKSPACE -> {
+                path.removeLast();
+                if (!path.usable()) pathPlaying = false;
+            }
+            case GLFW.GLFW_KEY_UP -> selectRel(-1);
+            case GLFW.GLFW_KEY_DOWN -> selectRel(1);
             default -> {
                 return super.keyPressed(event);
             }
@@ -737,6 +1089,10 @@ public final class Replay3DScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        if (analysis && hud && mouseX >= panelX && mouseX < panelX + panelW && mouseY >= panelY && mouseY < panelY + panelH) {
+            listScroll = Math.max(0, listScroll - (int) Math.signum(scrollY) * 3);
+            return true;
+        }
         double f = scrollY > 0 ? 0.85 : 1.18;
         switch (cam) {
             case ORBIT -> orbitDist = Mth.clamp(orbitDist * f, 2, 60);

@@ -48,6 +48,7 @@ public final class CoreTests {
         bufferSave();
         modesAndEvidence();
         replay3d();
+        replayAnalysis();
         // Check names are ASCII: the Windows console (CP866) garbles Cyrillic.
         System.out.println("CoreTests: " + checks + " checks, " + failures + " failed");
         if (failures > 0) System.exit(1);
@@ -2135,5 +2136,51 @@ public final class CoreTests {
         System.out.println("read + 1200 lookups: " + ms + " ms");
         check("3d: big replay loads", bm.frames() == 24000);
         Files.deleteIfExists(fb);
+    }
+
+    static void replayAnalysis() {
+        CameraPath path = new CameraPath();
+        check("path: needs two keys", !path.usable() && path.at(0) == null);
+        path.add(new CameraPath.Key(0, 0, 64, 0, 350, 0));
+        path.add(new CameraPath.Key(1000, 10, 64, 0, 10, 20));
+        path.add(new CameraPath.Key(1000, 10, 70, 0, 10, 20));
+        check("path: same time replaced", path.keys().size() == 2 && path.keys().get(1).y() == 70);
+        CameraPath.Key mid = path.at(500);
+        check("path: midpoint", near(mid.x(), 5, 1e-6) && near(mid.y(), 67, 1e-6) && near(mid.yaw(), 360, 1e-3) && near(mid.pitch(), 10, 1e-4));
+        check("path: clamped", path.at(-50).x() == 0 && path.at(5000).x() == 10);
+        path.add(new CameraPath.Key(2000, 20, 64, 0, 10, 0));
+        CameraPath.Key at1 = path.at(1000);
+        check("path: passes through keys", near(at1.x(), 10, 1e-6) && near(at1.y(), 70, 1e-6));
+        path.removeLast();
+        check("path: remove last", path.keys().size() == 2);
+
+        List<Event> ev = new ArrayList<>();
+        for (int tk = 0; tk <= 100; tk++) {
+            ev.add(new PoseEvent(tk * 50L, tk, List.of(
+                    new PoseEvent.Pose(B, "Me", 0, 64, 0, 0, 0, 0, 0, PoseEvent.SELF, 0, 20, 0, 0),
+                    new PoseEvent.Pose(A, "Alpha", 3, 64, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0))));
+        }
+        ev.add(atk(500, A, Outcome.HIT_CONFIRMED, 2.9, 1f));
+        ev.add(atk(1000, A, Outcome.HIT_CONFIRMED, 2.7, 1f));
+        ev.add(atk(1500, A, Outcome.MISS, 3.4, 1f));
+        ev.add(atk(1700, A, Outcome.HIT_CONFIRMED, 2.8, 1f));
+        ev.add(new IncomingHitEvent(2000, 40, A, "Alpha", true, false, true, 30));
+        ev.add(atk(2200, A, Outcome.HIT_CONFIRMED, 3.0, 1f));
+        ev.add(new ActionEvent(2600, 52, ActionEvent.Action.DEATH, false, A, "Alpha", null, Double.NaN, Evidence.OBSERVED));
+        ev.add(atk(3500, A, Outcome.HIT_CONFIRMED, 2.5, 1f));
+        ev.sort(Comparator.comparingLong(Event::t));
+        Replay3D m = new Replay3D(new Recording(1, "Me", B, "1.21.11", 0, 5000, ev));
+        check("analysis: combo running", ReplayAnalysis.comboAt(m, 1800) == 3);
+        check("analysis: combo reset by hit taken", ReplayAnalysis.comboAt(m, 2300) == 1);
+        check("analysis: combo expires", ReplayAnalysis.comboAt(m, 3400) == 0);
+        ReplayAnalysis.RoundSummary r1 = ReplayAnalysis.round(m, 1000);
+        check("analysis: round 1", r1.index() == 1 && r1.count() == 2 && r1.hits() == 4 && r1.attacks() == 5 && r1.taken() == 1
+                && r1.maxCombo() == 3 && r1.result() != null && near(r1.reachMean(), (2.9 + 2.7 + 2.8 + 3.0) / 4, 1e-9));
+        ReplayAnalysis.RoundSummary r2 = ReplayAnalysis.round(m, 4000);
+        check("analysis: round 2", r2.index() == 2 && r2.hits() == 1 && r2.result() == null);
+        List<ReplayAnalysis.Item> items = ReplayAnalysis.items(m);
+        check("analysis: items sorted", items.size() == 8 && items.get(0).t() == 500 && items.get(items.size() - 1).t() == 3500);
+        check("analysis: miss kind", items.get(2).kind() == ReplayAnalysis.Kind.MISS && items.get(4).kind() == ReplayAnalysis.Kind.TAKEN);
+        check("analysis: spacing", near(ReplayAnalysis.spacing(m, B, A, 100), 2.4, 1e-9) && A.equals(ReplayAnalysis.nearest(m, B, 100)));
     }
 }

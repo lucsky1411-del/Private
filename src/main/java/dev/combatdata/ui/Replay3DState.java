@@ -28,8 +28,13 @@ public record Replay3DState(int x0, int y0, int x1, int y1, ScreenRectangle scis
     public record Line(double x1, double y1, double z1, double x2, double y2, double z2, int color) {
     }
 
+    /** A flat, see-through quad (water, lava, markers): four corners in order, ARGB color. */
+    public record Quad(double[] corners, int color) {
+    }
+
     /** Camera at (cx, cy, cz) looking along yaw/pitch (Minecraft degrees), vertical field of view in degrees. */
     public record Scene(double cx, double cy, double cz, float yaw, float pitch, float fov,
-                        List<AvatarRenderState> players, List<BlockDraw> blocks, List<Line> lines) {
+                        List<AvatarRenderState> players, List<BlockDraw> blocks, List<Line> lines,
+                        List<Quad> quads) {
     }
 }

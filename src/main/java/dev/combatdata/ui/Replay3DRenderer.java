@@ -86,7 +86,10 @@ public final class Replay3DRenderer extends PictureInPictureRenderer<Replay3DSta
             mc.getEntityRenderDispatcher().submit(a, cam, a.x - s.cx(), a.y - s.cy(), a.z - s.cz(), ps, features.getSubmitNodeStorage());
         }
         features.renderAllFeatures();
-        // Draw the blocks and lines while the view matrix is still set.
+        // See-through quads (water, markers) last: they do not write depth, so anything drawn after would cover them.
+        bufferSource.endBatch();
+        quads(s, ps);
+        // Draw the rest while the view matrix is still set.
         bufferSource.endBatch();
         view.popMatrix();
         if (mc.level != null) lighting.updateLevel(mc.level.dimensionType().cardinalLightType());
@@ -167,6 +170,18 @@ public final class Replay3DRenderer extends PictureInPictureRenderer<Replay3DSta
             n.normalize();
             vc.addVertex(pose, x1, y1, z1).setColor(l.color()).setNormal(pose, n).setLineWidth(2f);
             vc.addVertex(pose, x2, y2, z2).setColor(l.color()).setNormal(pose, n).setLineWidth(2f);
+        }
+    }
+
+    private void quads(Replay3DState.Scene s, PoseStack ps) {
+        if (s.quads().isEmpty()) return;
+        VertexConsumer vc = bufferSource.getBuffer(RenderTypes.debugQuads());
+        PoseStack.Pose pose = ps.last();
+        for (Replay3DState.Quad q : s.quads()) {
+            double[] c = q.corners();
+            for (int i = 0; i < 4; i++) {
+                vc.addVertex(pose, (float) (c[i * 3] - s.cx()), (float) (c[i * 3 + 1] - s.cy()), (float) (c[i * 3 + 2] - s.cz())).setColor(q.color());
+            }
         }
     }
 

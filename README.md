@@ -22,6 +22,11 @@ statistics and charts in game. It only observes: nothing is sent over the networ
   hitboxes, aim rays, hit rays, health bars, timeline with hits, actions and rounds, 0.1x–4x. Recorded per tick
   during fights: every player's pose, gear when it changes, the blocks around the fight and their changes
   (about 0.8 MB per 20 minutes of fighting). Open it from View with "3D replay ▶".
+- Replay analysis: a side panel with the current round (hits/swings, accuracy, hits taken, best combo, crits, mean
+  reach, totems/pearls/pots) and every event; click or ↑/↓ jumps half a second before it and shows its details
+  (reach, aim offset, type, charge, ping, knockback, evidence). In the scene: hit markers with reach, spacing line
+  with distance, movement trails, running combo, water and lava, the held item in first person. Camera paths like a
+  video editor: K adds a keyframe, P plays the smooth path, Backspace removes the last key.
 - Replay: actions as tags over the players and marks on the timeline, a "this moment" panel with the evidence of each
   event, 0.1x–4x speed and keys (space, ←/→ 5 s, , . one tick, [ ] speed, N/M round).
 - Optional HUD indicators, each movable and resizable: exact health, reach of the last hit, combo, ping,
