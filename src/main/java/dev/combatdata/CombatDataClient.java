@@ -69,6 +69,9 @@ public final class CombatDataClient implements ClientModInitializer {
         INDICATORS = KeyBindingHelper.registerKeyBinding(
                 new KeyMapping("key.combatdata.toggle_indicators", GLFW.GLFW_KEY_UNKNOWN, category));
         Commands.register();
+        net.fabricmc.fabric.api.client.rendering.v1.SpecialGuiElementRegistry.register(
+                ctx -> new dev.combatdata.ui.Replay3DRenderer(ctx.vertexConsumers()));
+        dev.combatdata.client.DevHooks.register();
         dev.combatdata.client.ActionCapture.register();
         ClientTickEvents.END_CLIENT_TICK.register(mc -> Safe.run("тик", () -> Recorder.onTick(mc)));
         ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> Safe.run("выход из игры", () -> Recorder.onStopping(mc)));

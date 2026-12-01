@@ -2,7 +2,8 @@ package dev.combatdata.core;
 
 /** t() is milliseconds of active buffer time (the clock pauses). */
 public sealed interface Event permits AttackEvent, IncomingHitEvent, JumpEvent, PingEvent, MarkerEvent, SegmentEvent,
-        InputEvent, PositionEvent, ActionEvent, KitEvent {
+        InputEvent, PositionEvent, ActionEvent, KitEvent,
+        PoseEvent, EquipEvent, TerrainEvent, BlockChangeEvent {
     long t();
 
     Event withT(long newT);

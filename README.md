@@ -17,6 +17,11 @@ statistics and charts in game. It only observes: nothing is sent over the networ
   smashes, arrows and deaths are recorded for you and your opponent; rounds are split at deaths.
 - Evidence on every mode value: observed (green), calculated (blue) or estimated (yellow), with a confidence
   percentage ("full confidence" from 90%).
+- 3D replay: the fight with real player models (skins, armor, held items, shield and swing animations) over the
+  recorded blocks, in your resource pack. Cameras: first person, behind a player, free (WASD/E/Q) and overview;
+  hitboxes, aim rays, hit rays, health bars, timeline with hits, actions and rounds, 0.1x–4x. Recorded per tick
+  during fights: every player's pose, gear when it changes, the blocks around the fight and their changes
+  (about 0.8 MB per 20 minutes of fighting). Open it from View with "3D replay ▶".
 - Replay: actions as tags over the players and marks on the timeline, a "this moment" panel with the evidence of each
   event, 0.1x–4x speed and keys (space, ←/→ 5 s, , . one tick, [ ] speed, N/M round).
 - Optional HUD indicators, each movable and resizable: exact health, reach of the last hit, combo, ping,

@@ -310,7 +310,7 @@ final class SettingsTab implements Tab {
         String label = t("Режим записи", "Recording mode", "Aufnahmemodus");
         y = choice(ui, x, y, w, label, recordModes(), draft.recordMode(), l.recordMode(), DEF.recordMode(), draft::setRecordMode);
         labelInfo(ui, x, y - 26, 26, label, false, Help.recordMode());
-        y = flag(ui, x, y, w, t("Позиции во время боя", "Positions during fights", "Positionen im Kampf"), t("Бои → Дистанция и повтор; больше всего места", "Fights → Distance and replay; the largest part", "Kämpfe → Distanz und Wiederholung; der größte Teil"),
+        y = flag(ui, x, y, w, t("Позиции во время боя", "Positions during fights", "Positionen im Kampf"), t("Дистанция, повтор и 3D-повтор (позы, снаряжение, блоки); больше всего места", "Distance, replay and 3D replay (poses, gear, blocks); the largest part", "Distanz, Wiederholung und 3D-Replay (Posen, Ausrüstung, Blöcke); der größte Teil"),
                 draft.recordPositions, l.recordPositions, DEF.recordPositions, v -> draft.recordPositions = v);
         y = flag(ui, x, y, w, t("Действия режима и инвентарь", "Mode actions and inventory", "Modus-Aktionen und Inventar"),
                 t("Жемчуг, зелья, тотемы, кристаллы, щит; определение режима", "Pearls, pots, totems, crystals, shield; game mode detection", "Perlen, Tränke, Totems, Kristalle, Schild; Erkennung des Spielmodus"),

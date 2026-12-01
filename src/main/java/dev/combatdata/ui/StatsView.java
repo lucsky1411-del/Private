@@ -107,6 +107,7 @@ final class StatsView {
     private List<Insights.Insight> insights = List.of();
     private AimAnalysis.Result aimRes = AimAnalysis.empty();
     private ModeStats.Result modeRes;
+    private boolean has3d;
     private String key;
     private UUID opp;
     private String oppName;
@@ -147,6 +148,7 @@ final class StatsView {
 
     void set(Recording r, boolean keepFilter) {
         rec = r;
+        has3d = Replay3DScreen.available(r);
         aimSel = -1;
         key = null;
         if (!keepFilter) {
@@ -349,6 +351,11 @@ final class StatsView {
         if (chartShown()) chart().dragged(mx, dx);
     }
 
+    private void open3d() {
+        long start = graphKind() == 5 && replayOn && replayView.time() >= 0 ? replayView.time() : timeFrom >= 0 ? timeFrom : 0;
+        net.minecraft.client.Minecraft.getInstance().setScreen(new Replay3DScreen(menu, rec, start));
+    }
+
     /** Replay hotkeys while the replay is shown. */
     boolean key(int k) {
         return graphKind() == 5 && replayOn && replayView.key(k);
@@ -390,6 +397,13 @@ final class StatsView {
                     scroll = 0;
                 });
             }
+        }
+        if (has3d) {
+            String label = t("3D-повтор ▶", "3D replay ▶", "3D-Replay ▶");
+            int bw = ui.buttonWidth(label);
+            int[] p = f.place(bw, false);
+            ui.button(p[0], p[1] + 1, bw, 16, label, Ui.Kind.PRIMARY, true, this::open3d);
+            any = true;
         }
         {
             boolean ex = CombatDataClient.settings().expertMode;

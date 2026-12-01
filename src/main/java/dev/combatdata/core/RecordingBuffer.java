@@ -21,7 +21,7 @@ public final class RecordingBuffer {
         while (i > 0 && events.get(i - 1).t() > e.t()) i--;
         events.add(i, e);
         // Ping and key events barely affect stats, so they don't trigger a recompute.
-        if (!(e instanceof PingEvent || e instanceof InputEvent || e instanceof PositionEvent)) version++;
+        if (!(e instanceof PingEvent || e instanceof InputEvent || e instanceof PositionEvent || Replay3D.replayOnly(e))) version++;
         if (combat(e)) combat++;
     }
 

@@ -198,6 +198,50 @@ public final class Cdrec {
                 if (Double.isFinite(a.value())) m.put("val", r2(a.value()));
                 m.put("ev", a.evidenceOr().name());
             }
+            case PoseEvent pe -> {
+                // Compact rows: [uuid, name, x, y, z, yaw, pitch, headYaw, bodyYaw, flags, swing, health, hurt, useTicks]
+                m.put("k", "F"); m.put("t", pe.t()); m.put("tick", pe.tick());
+                List<Object> rows = new ArrayList<>(pe.players().size());
+                for (PoseEvent.Pose q : pe.players()) {
+                    List<Object> row = new ArrayList<>(14);
+                    row.add(q.id().toString()); row.add(q.name());
+                    row.add(r3(q.x())); row.add(r3(q.y())); row.add(r3(q.z()));
+                    row.add(r1(q.yaw())); row.add(r1(q.pitch())); row.add(r1(q.headYaw())); row.add(r1(q.bodyYaw()));
+                    row.add(q.flags()); row.add(r2(q.swing())); row.add(Float.isFinite(q.health()) ? r1(q.health()) : null);
+                    row.add(q.hurt()); row.add(q.useTicks());
+                    rows.add(row);
+                }
+                m.put("p", rows);
+            }
+            case EquipEvent q -> {
+                m.put("k", "Q"); m.put("t", q.t()); m.put("id", str(q.id())); m.put("items", new ArrayList<Object>(q.items()));
+            }
+            case TerrainEvent q -> {
+                m.put("k", "T"); m.put("t", q.t());
+                m.put("o", List.of(q.ox(), q.oy(), q.oz())); m.put("s", List.of(q.sx(), q.sy(), q.sz()));
+                m.put("pal", new ArrayList<Object>(q.palette()));
+                // Run-length pairs [count, paletteIndex]: terrain is mostly long runs of air, stone or dirt.
+                List<Object> rle = new ArrayList<>();
+                int[] b = q.blocks();
+                for (int i = 0; i < b.length; ) {
+                    int j = i;
+                    while (j < b.length && b[j] == b[i]) j++;
+                    rle.add(j - i);
+                    rle.add(b[i]);
+                    i = j;
+                }
+                m.put("rle", rle);
+            }
+            case BlockChangeEvent q -> {
+                m.put("k", "B"); m.put("t", q.t());
+                List<Object> c = new ArrayList<>();
+                for (BlockChangeEvent.Change ch : q.changes()) {
+                    List<Object> row = new ArrayList<>(4);
+                    row.add(ch.x()); row.add(ch.y()); row.add(ch.z()); row.add(ch.state());
+                    c.add(row);
+                }
+                m.put("c", c);
+            }
             case KitEvent kit -> {
                 m.put("k", "K"); m.put("t", kit.t());
                 m.put("inv", new LinkedHashMap<String, Object>(kit.items()));
@@ -239,6 +283,26 @@ public final class Cdrec {
                 Evidence ev = Evidence.parse(s(m, "ev"));
                 yield act == null ? null : new ActionEvent(l(m, "t"), i(m, "tick"), act, b(m, "self"), uuid(m, "who"),
                         s(m, "name"), s(m, "item"), d(m, "val"), ev == null ? Evidence.OBSERVED : ev);
+            }
+            case "F" -> pose(m);
+            case "Q" -> {
+                List<String> items = new ArrayList<>();
+                if (m.get("items") instanceof List<?> l) for (Object x : l) items.add(x == null ? null : x.toString());
+                UUID id = uuid(m, "id");
+                yield id == null ? null : new EquipEvent(l(m, "t"), id, Collections.unmodifiableList(items));
+            }
+            case "T" -> terrain(m);
+            case "B" -> {
+                List<BlockChangeEvent.Change> ch = new ArrayList<>();
+                if (m.get("c") instanceof List<?> l) {
+                    for (Object x : l) {
+                        if (x instanceof List<?> r && r.size() >= 4) {
+                            ch.add(new BlockChangeEvent.Change((int) num(r, 0), (int) num(r, 1), (int) num(r, 2),
+                                    r.get(3) == null ? null : r.get(3).toString()));
+                        }
+                    }
+                }
+                yield new BlockChangeEvent(l(m, "t"), List.copyOf(ch));
             }
             case "K" -> {
                 Map<String, Integer> inv = new LinkedHashMap<>();
@@ -303,6 +367,44 @@ public final class Cdrec {
             }
         }
         return new PositionEvent(l(m, "t"), i(m, "tick"), num(p, 0), num(p, 1), num(p, 2), (float) num(p, 3), List.copyOf(others));
+    }
+
+    private static double r3(double v) {
+        return Math.round(v * 1000) / 1000.0;
+    }
+
+    private static Event pose(Map<String, Object> m) {
+        if (!(m.get("p") instanceof List<?> rows)) return null;
+        List<PoseEvent.Pose> out = new ArrayList<>();
+        for (Object x : rows) {
+            if (!(x instanceof List<?> r) || r.size() < 14) continue;
+            try {
+                out.add(new PoseEvent.Pose(UUID.fromString(String.valueOf(r.get(0))), r.get(1) == null ? null : r.get(1).toString(),
+                        num(r, 2), num(r, 3), num(r, 4), (float) num(r, 5), (float) num(r, 6), (float) num(r, 7), (float) num(r, 8),
+                        (int) num(r, 9), (float) num(r, 10), (float) num(r, 11), (int) num(r, 12), (int) num(r, 13)));
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+        return new PoseEvent(l(m, "t"), i(m, "tick"), List.copyOf(out));
+    }
+
+    private static Event terrain(Map<String, Object> m) {
+        if (!(m.get("o") instanceof List<?> o) || !(m.get("s") instanceof List<?> sz) || o.size() < 3 || sz.size() < 3) return null;
+        int sx = (int) num(sz, 0), sy = (int) num(sz, 1), szz = (int) num(sz, 2);
+        long n = (long) sx * sy * szz;
+        if (sx <= 0 || sy <= 0 || szz <= 0 || n > 4_000_000) return null;
+        List<String> pal = new ArrayList<>();
+        if (m.get("pal") instanceof List<?> l) for (Object x : l) pal.add(x == null ? null : x.toString());
+        int[] b = new int[(int) n];
+        if (m.get("rle") instanceof List<?> rle) {
+            int pos = 0;
+            for (int i = 0; i + 1 < rle.size() && pos < b.length; i += 2) {
+                int cnt = (int) num(rle, i), v = (int) num(rle, i + 1);
+                for (int k = 0; k < cnt && pos < b.length; k++) b[pos++] = v;
+            }
+        }
+        return new TerrainEvent(l(m, "t"), (int) num(o, 0), (int) num(o, 1), (int) num(o, 2), sx, sy, szz,
+                Collections.unmodifiableList(pal), b);
     }
 
     private static int team(Map<String, Object> m) {

@@ -47,6 +47,7 @@ public final class CoreTests {
         shareCodes();
         bufferSave();
         modesAndEvidence();
+        replay3d();
         // Check names are ASCII: the Windows console (CP866) garbles Cyrillic.
         System.out.println("CoreTests: " + checks + " checks, " + failures + " failed");
         if (failures > 0) System.exit(1);
@@ -2049,5 +2050,90 @@ public final class CoreTests {
         Cdrec.write(f, r, "0.3.0");
         check("cdrec: recording with modes round-trips", Cdrec.read(f).events().size() == withActs.size());
         Files.deleteIfExists(f);
+    }
+
+    static void replay3d() throws Exception {
+        // Block keys survive negative coordinates.
+        long k = Replay3D.key(-1234, -60, 98765);
+        check("3d: key roundtrip", Replay3D.keyX(k) == -1234 && Replay3D.keyY(k) == -60 && Replay3D.keyZ(k) == 98765);
+        long k2 = Replay3D.key(5, 300, -7);
+        check("3d: key roundtrip 2", Replay3D.keyX(k2) == 5 && Replay3D.keyY(k2) == 300 && Replay3D.keyZ(k2) == -7);
+
+        UUID me = B, op = A;
+        List<Event> ev = new ArrayList<>();
+        int[] blocks = new int[3 * 2 * 3];
+        for (int i = 0; i < 9; i++) blocks[i] = 1; // bottom layer stone
+        blocks[9 + 4] = 2; // obsidian in the middle of the top layer
+        ev.add(new TerrainEvent(0, -1, 63, -1, 3, 2, 3, List.of("minecraft:air", "minecraft:stone", "minecraft:obsidian"), blocks));
+        ev.add(new EquipEvent(0, me, Arrays.asList("minecraft:diamond_sword+", null, null, "minecraft:diamond_chestplate", null, null)));
+        ev.add(new EquipEvent(400, me, Arrays.asList("minecraft:golden_apple", null, null, "minecraft:diamond_chestplate", null, null)));
+        for (int tk = 0; tk <= 20; tk++) {
+            ev.add(new PoseEvent(tk * 50L, tk, List.of(
+                    new PoseEvent.Pose(me, "Me", tk * 0.1, 64, 0, 350 + tk, 0, 350 + tk, 350, PoseEvent.SELF | PoseEvent.GROUND, 0, 20, 0, 0),
+                    new PoseEvent.Pose(op, "Alpha", 3, 64, tk * -0.2, 180, 10, 180, 180, PoseEvent.GROUND, 0, 18, 0, 0))));
+        }
+        ev.add(new BlockChangeEvent(500, List.of(new BlockChangeEvent.Change(0, 64, 0, null), new BlockChangeEvent.Change(1, 64, 1, "minecraft:obsidian"))));
+        // A gap: poses resume after two seconds.
+        ev.add(new PoseEvent(3000, 60, List.of(new PoseEvent.Pose(me, "Me", 9, 64, 9, 0, 0, 0, 0, PoseEvent.SELF, 0, 20, 0, 0))));
+        Recording r = new Recording(1, "Me", me, "1.21.11", 0, 3000, ev);
+        Replay3D m = new Replay3D(r);
+        check("3d: self and names", me.equals(m.self()) && "Alpha".equals(m.name(op)));
+        PoseEvent.Pose half = m.poseAt(me, 75);
+        check("3d: position interpolated", half != null && near(half.x(), 0.15, 1e-9));
+        check("3d: yaw short way round", near(Replay3D.angle(350, 10, 0.5), 360, 1e-4));
+        check("3d: angle plain", near(Replay3D.angle(10, 30, 0.25), 15, 1e-4));
+        check("3d: player gone in gap", m.poseAt(op, 2500) == null && m.playersAt(2500).isEmpty());
+        check("3d: equipment over time", m.equipAt(me, 100).get(0).equals("minecraft:diamond_sword+")
+                && m.equipAt(me, 600).get(0).equals("minecraft:golden_apple") && m.equipAt(op, 100).isEmpty());
+        Map<Long, String> before = m.blocksAt(100), after = m.blocksAt(600);
+        check("3d: terrain snapshot", before.size() == 10 && "minecraft:obsidian".equals(before.get(Replay3D.key(0, 64, 0))));
+        check("3d: block changes applied", after.size() == 10 && !after.containsKey(Replay3D.key(0, 64, 0))
+                && "minecraft:obsidian".equals(after.get(Replay3D.key(1, 64, 1))));
+        check("3d: blocks cached", m.blocksAt(700) == after && m.blocksAt(100).size() == 10);
+        check("3d: playback skips gap", m.advance(1000, 50) == 3000);
+
+        // The new events survive the file and are dropped from share codes without the replay.
+        Path f = Files.createTempFile("cd3d", Cdrec.EXT);
+        Cdrec.write(f, r, "0.3.0");
+        Recording back = Cdrec.read(f);
+        boolean same = back.events().size() == ev.size();
+        for (int i = 0; same && i < ev.size(); i++) {
+            Event a1 = ev.get(i), b1 = back.events().get(i);
+            same = a1.getClass() == b1.getClass() && a1.t() == b1.t()
+                    && (!(a1 instanceof PoseEvent pa) || near(pa.players().get(0).x(), ((PoseEvent) b1).players().get(0).x(), 1e-3))
+                    && (a1 instanceof PoseEvent || a1.equals(b1));
+        }
+        check("3d: cdrec roundtrip", same);
+        Files.deleteIfExists(f);
+        check("3d: replay-only events", Replay3D.replayOnly(ev.get(0)) && Replay3D.replayOnly(ev.get(1))
+                && !Replay3D.replayOnly(new MarkerEvent(0, "x")));
+
+        // Size: 20 minutes of fighting, two players, a pose every tick plus the position stream and terrain.
+        List<Event> big = new ArrayList<>();
+        int[] terrain = new int[33 * 21 * 33];
+        for (int i = 0; i < terrain.length; i++) terrain[i] = i < 33 * 33 * 8 ? 1 : i < 33 * 33 * 9 ? 2 : 0;
+        big.add(new TerrainEvent(0, 0, 56, 0, 33, 21, 33, List.of("minecraft:air", "minecraft:stone", "minecraft:grass_block[snowy=false]"), terrain));
+        Random rnd = new Random(1);
+        for (int tk = 0; tk < 20 * 60 * 20; tk++) {
+            double ang = tk * 0.05;
+            big.add(new PoseEvent(tk * 50L, tk, List.of(
+                    new PoseEvent.Pose(me, "Me", Math.cos(ang) * 2 + rnd.nextGaussian() * 0.01, 64 + Math.abs(Math.sin(ang * 3)), Math.sin(ang) * 2,
+                            (float) (tk * 3 % 360), (float) rnd.nextGaussian() * 10, (float) (tk * 3 % 360), (float) (tk * 3 % 360), PoseEvent.SELF | PoseEvent.SPRINT, (tk % 10) / 10f, 20 - tk % 20, tk % 10, 0),
+                    new PoseEvent.Pose(op, "Alpha", -Math.cos(ang) * 2, 64, -Math.sin(ang) * 2, (float) (tk * 5 % 360), (float) rnd.nextGaussian() * 10,
+                            (float) (tk * 5 % 360), (float) (tk * 5 % 360), PoseEvent.GROUND, 0, 18, 0, 0))));
+        }
+        Path fb = Files.createTempFile("cd3dbig", Cdrec.EXT);
+        Cdrec.write(fb, new Recording(1, "Me", me, "1.21.11", 0, 20 * 60 * 1000, big), "0.3.0");
+        long size = Files.size(fb);
+        System.out.println("20 min of fights with 3D poses = " + size / 1024 + " KB");
+        check("3d: 20 min under 6 MB", size < 6L * 1024 * 1024);
+        long t0 = System.nanoTime();
+        Recording bigBack = Cdrec.read(fb);
+        Replay3D bm = new Replay3D(bigBack);
+        for (long t = 0; t < 20 * 60 * 1000; t += 997) bm.poseAt(me, t);
+        long ms = (System.nanoTime() - t0) / 1_000_000;
+        System.out.println("read + 1200 lookups: " + ms + " ms");
+        check("3d: big replay loads", bm.frames() == 24000);
+        Files.deleteIfExists(fb);
     }
 }

@@ -21,7 +21,7 @@ public final class ShareCode {
         Recording out = r;
         if (!withPositions) {
             List<Event> ev = new ArrayList<>(r.events().size());
-            for (Event e : r.events()) if (!(e instanceof PositionEvent)) ev.add(e);
+            for (Event e : r.events()) if (!(e instanceof PositionEvent) && !Replay3D.replayOnly(e)) ev.add(e);
             out = new Recording(r.schema(), r.player(), r.playerUuid(), r.mcVersion(), r.wallStartMs(), r.durationMs(), ev,
                     r.notRecorded() | Features.POSITIONS);
         }
