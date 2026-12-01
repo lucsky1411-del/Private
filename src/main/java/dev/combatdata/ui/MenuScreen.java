@@ -529,6 +529,7 @@ public final class MenuScreen extends Screen {
                 return true;
             }
         }
+        if (modal == null && !findOpen && current().key(k)) return true;
         return super.keyPressed(event);
     }
 

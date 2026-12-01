@@ -312,6 +312,9 @@ final class SettingsTab implements Tab {
         labelInfo(ui, x, y - 26, 26, label, false, Help.recordMode());
         y = flag(ui, x, y, w, t("Позиции во время боя", "Positions during fights", "Positionen im Kampf"), t("Бои → Дистанция и повтор; больше всего места", "Fights → Distance and replay; the largest part", "Kämpfe → Distanz und Wiederholung; der größte Teil"),
                 draft.recordPositions, l.recordPositions, DEF.recordPositions, v -> draft.recordPositions = v);
+        y = flag(ui, x, y, w, t("Действия режима и инвентарь", "Mode actions and inventory", "Modus-Aktionen und Inventar"),
+                t("Жемчуг, зелья, тотемы, кристаллы, щит; определение режима", "Pearls, pots, totems, crystals, shield; game mode detection", "Perlen, Tränke, Totems, Kristalle, Schild; Erkennung des Spielmodus"),
+                draft.recordActions, l.recordActions, DEF.recordActions, v -> draft.recordActions = v);
         y = flag(ui, x, y, w, t("Отлёт после удара", "Knockback after a hit", "Rückstoß nach einem Treffer"), t("Защита → Отлёт и подбор окна jump reset", "Defense → Knockback and jump reset window fitting", "Verteidigung → Rückstoß und Anpassung des Jump-Reset-Fensters"),
                 draft.recordKnockback, l.recordKnockback, DEF.recordKnockback, v -> draft.recordKnockback = v);
         y = flag(ui, x, y, w, t("Дистанция ударов по вам", "Distance of hits on you", "Distanz der Treffer auf dich"), t("Защита → Удары по мне, 3 block hit против вас", "Defense → Hits on me, 3 block hits against you", "Verteidigung → Treffer auf mich, 3 Block Hits gegen dich"),

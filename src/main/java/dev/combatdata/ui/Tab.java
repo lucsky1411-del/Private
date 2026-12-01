@@ -19,4 +19,9 @@ interface Tab {
 
     default void released(double mx, double my) {
     }
+
+    /** A key press the tab may use (replay hotkeys); true when handled. */
+    default boolean key(int key) {
+        return false;
+    }
 }

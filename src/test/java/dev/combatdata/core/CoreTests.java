@@ -46,6 +46,7 @@ public final class CoreTests {
         designs();
         shareCodes();
         bufferSave();
+        modesAndEvidence();
         // Check names are ASCII: the Windows console (CP866) garbles Cyrillic.
         System.out.println("CoreTests: " + checks + " checks, " + failures + " failed");
         if (failures > 0) System.exit(1);
@@ -1954,5 +1955,99 @@ public final class CoreTests {
                 0, 0.5, 100, -1, 2.9, 3.0, 5.0, 0.0, 100, 10f, null, Weapon.SWORD, Relation.TEAM_UNKNOWN);
         check("3 block: moving in makes it look further for them", Math.abs(ThreeBlockHit.opponentDistance(run, interp) - 3.9) < 1e-9
                 && ThreeBlockHit.is(run, interp));
+    }
+
+    static ActionEvent act(long t, ActionEvent.Action a, boolean self, Evidence ev) {
+        return new ActionEvent(t, 0, a, self, self ? B : A, self ? "Me" : "Alpha", null, Double.NaN, ev);
+    }
+
+    static void modesAndEvidence() throws Exception {
+        // Confidence grows with samples and is capped by the source.
+        check("evidence: observed count is full", Evidence.Confidence.count(Evidence.OBSERVED).level() == Evidence.Level.FULL);
+        check("evidence: estimate never full", Evidence.Confidence.of(Evidence.ESTIMATED, 100, 5).level() != Evidence.Level.FULL);
+        check("evidence: few samples lower", Evidence.Confidence.of(Evidence.CALCULATED, 1, 10).pct()
+                < Evidence.Confidence.of(Evidence.CALCULATED, 10, 10).pct());
+        check("evidence: no samples none", Evidence.Confidence.of(Evidence.OBSERVED, 0, 5).level() == Evidence.Level.NONE);
+        check("evidence: weakest", Evidence.OBSERVED.weakest(Evidence.ESTIMATED) == Evidence.ESTIMATED
+                && Evidence.ESTIMATED.weakest(Evidence.CALCULATED) == Evidence.ESTIMATED);
+
+        KitEvent crystalKit = new KitEvent(0, Map.of("minecraft:end_crystal", 64, "minecraft:obsidian", 64,
+                "minecraft:totem_of_undying", 8, "minecraft:netherite_sword", 1, "minecraft:ender_pearl", 16,
+                "minecraft:respawn_anchor", 8, "minecraft:glowstone", 32));
+        GameMode.Result cr = GameMode.detect(List.of(crystalKit, act(100, ActionEvent.Action.CRYSTAL_PLACE, true, Evidence.OBSERVED),
+                act(150, ActionEvent.Action.CRYSTAL_BREAK, true, Evidence.OBSERVED)));
+        check("mode: crystal kit", cr.mode() == GameMode.CRYSTAL);
+        check("mode: inventory + actions observed", cr.confidence().evidence() == Evidence.OBSERVED && cr.confidence().pct() >= 75);
+
+        KitEvent potKit = new KitEvent(0, Map.of("minecraft:splash_potion", 30, "minecraft:diamond_sword", 1,
+                "minecraft:ender_pearl", 16, "minecraft:cooked_beef", 64));
+        check("mode: pot kit", GameMode.detect(List.of(potKit)).mode() == GameMode.POT);
+        check("mode: inventory only is calculated", GameMode.detect(List.of(potKit)).confidence().evidence() == Evidence.CALCULATED);
+
+        KitEvent axeKit = new KitEvent(0, Map.of("minecraft:diamond_axe", 1, "minecraft:shield", 1, "minecraft:diamond_sword", 1,
+                "minecraft:bow", 1, "minecraft:arrow", 6));
+        check("mode: axe and shield", GameMode.detect(List.of(axeKit)).mode() == GameMode.AXE_SHIELD);
+
+        KitEvent maceKit = new KitEvent(0, Map.of("minecraft:mace", 1, "minecraft:wind_charge", 32, "minecraft:diamond_sword", 1));
+        check("mode: mace", GameMode.detect(List.of(maceKit)).mode() == GameMode.MACE);
+
+        KitEvent uhcKit = new KitEvent(0, Map.of("minecraft:diamond_sword", 1, "minecraft:bow", 1, "minecraft:arrow", 32,
+                "minecraft:water_bucket", 2, "minecraft:lava_bucket", 2, "minecraft:golden_apple", 6, "minecraft:cobweb", 8,
+                "minecraft:oak_planks", 64));
+        check("mode: uhc", GameMode.detect(List.of(uhcKit)).mode() == GameMode.UHC);
+
+        List<Event> swordOnly = new ArrayList<>();
+        for (int i = 0; i < 20; i++) swordOnly.add(atkW(i * 500L, A, Outcome.HIT_CONFIRMED, Weapon.SWORD, Relation.TEAM_NONE, 30));
+        GameMode.Result sw = GameMode.detect(swordOnly);
+        check("mode: sword from attacks only", sw.mode() == GameMode.SWORD && sw.confidence().evidence() == Evidence.ESTIMATED);
+        check("mode: empty is unknown", GameMode.detect(List.of()).mode() == GameMode.UNKNOWN);
+
+        // Rounds split at deaths; the round is won when the other player died.
+        List<Event> fight = new ArrayList<>(List.of(potKit,
+                atkW(100, A, Outcome.HIT_CONFIRMED, Weapon.SWORD, Relation.TEAM_NONE, 30),
+                act(200, ActionEvent.Action.SPLASH_POTION, true, Evidence.OBSERVED),
+                act(300, ActionEvent.Action.PEARL, false, Evidence.OBSERVED),
+                act(400, ActionEvent.Action.DEATH, false, Evidence.OBSERVED),
+                atkW(5000, A, Outcome.HIT_CONFIRMED, Weapon.SWORD, Relation.TEAM_NONE, 30),
+                act(5200, ActionEvent.Action.GAPPLE, false, Evidence.ESTIMATED),
+                act(6000, ActionEvent.Action.DEATH, true, Evidence.OBSERVED)));
+        List<ModeStats.Round> rounds = ModeStats.rounds(fight);
+        check("rounds: two", rounds.size() == 2 && rounds.get(0).won() && !rounds.get(1).won()
+                && rounds.get(0).from() == 100 && rounds.get(1).from() == 5000);
+        ModeStats.Result ms = ModeStats.compute(fight, B);
+        check("mode stats: pot", ms.mode().mode() == GameMode.POT);
+        boolean gappleEstimated = false, pearlsObserved = false;
+        for (ModeStats.Group g : ms.groups()) {
+            for (ModeStats.Metric m : g.metrics()) {
+                if (m.label().equals(Lang.t("Золотые яблоки", "Golden apples", "Goldene Äpfel"))) {
+                    gappleEstimated = "1".equals(m.them()) && m.themConf().evidence() == Evidence.ESTIMATED;
+                }
+                if (m.label().equals(Lang.t("Эндер-жемчуг", "Ender pearls", "Enderperlen"))) {
+                    pearlsObserved = "1".equals(m.them()) && m.themConf().evidence() == Evidence.OBSERVED;
+                }
+            }
+        }
+        check("mode stats: their gapple estimated", gappleEstimated);
+        check("mode stats: their pearl observed", pearlsObserved);
+        check("mode stats: old recording says not recorded", ModeStats.compute(swordOnly, B).groups().size() == 1
+                && ModeStats.compute(swordOnly, B).groups().get(0).metrics().get(0).youConf().evidence() == Evidence.NOT_OBSERVED);
+
+        // New events survive the file format.
+        ActionEvent full = new ActionEvent(700, 14, ActionEvent.Action.GAPPLE, false, A, "Alpha", "minecraft:golden_apple", 33,
+                Evidence.ESTIMATED);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> aj = (Map<String, Object>) Json.parse(Json.write(Cdrec.encode(full)));
+        check("cdrec: action event", full.equals(Cdrec.decode(aj)));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> kj = (Map<String, Object>) Json.parse(Json.write(Cdrec.encode(crystalKit)));
+        KitEvent kb = (KitEvent) Cdrec.decode(kj);
+        check("cdrec: kit event", kb.items().equals(crystalKit.items()) && kb.count("end_crystal") == 64);
+        check("cdrec: unknown action skipped", Cdrec.decode(Map.of("k", "G", "t", 1.0, "act", "LASER")) == null);
+        List<Event> withActs = new ArrayList<>(fight);
+        Recording r = new Recording(1, "Me", B, "1.21.11", 1_700_000_000_000L, 7000, withActs);
+        Path f = Files.createTempFile("cdm", Cdrec.EXT);
+        Cdrec.write(f, r, "0.3.0");
+        check("cdrec: recording with modes round-trips", Cdrec.read(f).events().size() == withActs.size());
+        Files.deleteIfExists(f);
     }
 }

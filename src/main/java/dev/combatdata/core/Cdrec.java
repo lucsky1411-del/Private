@@ -191,6 +191,17 @@ public final class Cdrec {
                 m.put("k", "S"); m.put("t", s.t()); m.put("server", s.server()); m.put("dim", s.dimension());
                 m.put("wall", s.wallStartMs());
             }
+            case ActionEvent a -> {
+                m.put("k", "G"); m.put("t", a.t()); m.put("tick", a.tick()); m.put("act", a.action().name());
+                m.put("self", a.self()); m.put("who", str(a.who())); m.put("name", a.whoName());
+                if (a.item() != null) m.put("item", a.item());
+                if (Double.isFinite(a.value())) m.put("val", r2(a.value()));
+                m.put("ev", a.evidenceOr().name());
+            }
+            case KitEvent kit -> {
+                m.put("k", "K"); m.put("t", kit.t());
+                m.put("inv", new LinkedHashMap<String, Object>(kit.items()));
+            }
         }
         return m;
     }
@@ -223,6 +234,21 @@ public final class Cdrec {
             case "X" -> position(m);
             case "M" -> new MarkerEvent(l(m, "t"), s(m, "label"));
             case "S" -> new SegmentEvent(l(m, "t"), s(m, "server"), s(m, "dim"), l(m, "wall"));
+            case "G" -> {
+                ActionEvent.Action act = ActionEvent.Action.parse(s(m, "act"));
+                Evidence ev = Evidence.parse(s(m, "ev"));
+                yield act == null ? null : new ActionEvent(l(m, "t"), i(m, "tick"), act, b(m, "self"), uuid(m, "who"),
+                        s(m, "name"), s(m, "item"), d(m, "val"), ev == null ? Evidence.OBSERVED : ev);
+            }
+            case "K" -> {
+                Map<String, Integer> inv = new LinkedHashMap<>();
+                if (m.get("inv") instanceof Map<?, ?> im) {
+                    for (Map.Entry<?, ?> x : im.entrySet()) {
+                        if (x.getKey() != null && x.getValue() instanceof Number n) inv.put(x.getKey().toString(), n.intValue());
+                    }
+                }
+                yield new KitEvent(l(m, "t"), Map.copyOf(inv));
+            }
             default -> null;
         };
     }

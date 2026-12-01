@@ -51,6 +51,8 @@ public final class Settings {
     public int tradeGapMs = (int) Trades.DEFAULT_GAP_MS;
     public boolean tradeByWeight = false;
     public boolean recordPositions = true;
+    /** Game-mode actions (pearls, potions, totems, crystals...) and inventory snapshots for mode detection. */
+    public boolean recordActions = true;
     public boolean recordInput = true, recordKnockback = true, recordTaken = true;
     public static final int REC_FULL = 0, REC_LITE = 1, REC_CUSTOM = 2;
     public boolean fightSummary = true;
@@ -343,6 +345,7 @@ public final class Settings {
         tradeGapMs = c.tradeGapMs;
         tradeByWeight = c.tradeByWeight;
         recordPositions = c.recordPositions;
+        recordActions = c.recordActions;
         recordInput = c.recordInput;
         recordKnockback = c.recordKnockback;
         recordTaken = c.recordTaken;
@@ -443,6 +446,7 @@ public final class Settings {
         m.put("tradeGapMs", tradeGapMs);
         m.put("tradeByWeight", tradeByWeight);
         m.put("recordPositions", recordPositions);
+        m.put("recordActions", recordActions);
         m.put("recordInput", recordInput);
         m.put("recordKnockback", recordKnockback);
         m.put("recordTaken", recordTaken);
@@ -524,6 +528,7 @@ public final class Settings {
         if (m.get("tradeGapMs") instanceof Number n) s.tradeGapMs = n.intValue();
         if (m.get("tradeByWeight") instanceof Boolean b) s.tradeByWeight = b;
         if (m.get("recordPositions") instanceof Boolean b) s.recordPositions = b;
+        if (m.get("recordActions") instanceof Boolean b) s.recordActions = b;
         if (m.get("recordInput") instanceof Boolean b) s.recordInput = b;
         if (m.get("recordKnockback") instanceof Boolean b) s.recordKnockback = b;
         if (m.get("recordTaken") instanceof Boolean b) s.recordTaken = b;

@@ -166,4 +166,9 @@ final class ViewTab implements Tab {
     public void released(double mx, double my) {
         stats.released(mx, my);
     }
+
+    @Override
+    public boolean key(int key) {
+        return hasStats() && stats.key(key);
+    }
 }

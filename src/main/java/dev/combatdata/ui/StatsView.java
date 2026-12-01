@@ -106,6 +106,7 @@ final class StatsView {
     private List<Trades.Trade> trades = List.of();
     private List<Insights.Insight> insights = List.of();
     private AimAnalysis.Result aimRes = AimAnalysis.empty();
+    private ModeStats.Result modeRes;
     private String key;
     private UUID opp;
     private String oppName;
@@ -217,6 +218,7 @@ final class StatsView {
         calib = Calibration.analyze(attempts, s.jumpParams());
         aimRes = AimAnalysis.analyze(events, AttackEvent.DEFAULT_RANGE);
         insights = Insights.evaluate(new Insights.Input(res, s.jumpParams(), aimRes));
+        modeRes = ModeStats.compute(rawEvents, rec.playerUuid());
         computeMs = (System.nanoTime() - started) / 1_000_000L;
     }
 
@@ -345,6 +347,11 @@ final class StatsView {
     void dragged(double mx, double my, double dx) {
         replayView.dragged(mx);
         if (chartShown()) chart().dragged(mx, dx);
+    }
+
+    /** Replay hotkeys while the replay is shown. */
+    boolean key(int k) {
+        return graphKind() == 5 && replayOn && replayView.key(k);
     }
 
     void released(double mx, double my) {
@@ -717,7 +724,8 @@ final class StatsView {
             }
         }
         distPoints = out;
-        replayView.set(Replay.frames(rawEvents, distOpp, timeFrom >= 0 ? timeFrom : 0, timeFrom >= 0 ? timeTo : Long.MAX_VALUE), distOpp, attempts);
+        replayView.set(Replay.frames(rawEvents, distOpp, timeFrom >= 0 ? timeFrom : 0, timeFrom >= 0 ? timeTo : Long.MAX_VALUE), distOpp, attempts,
+                rawEvents, ModeStats.rounds(rawEvents));
     }
 
     private int distanceTab(Ui ui, int x, int y, int w) {
@@ -970,6 +978,7 @@ final class StatsView {
         }
         y = hiddenLine(ui, x, y, w);
         y = summaryBlock(ui, x, y, w);
+        y = modeBlock(ui, x, y, w);
         y = coachBlock(ui, x, y, w);
         y = compareLine(ui, x, y, w);
         if (CombatDataClient.settings().expertMode) y = insightsBlock(ui, x, y, w);
@@ -1011,6 +1020,81 @@ final class StatsView {
         y = section(ui, x, y, w, t("Прочее", "More", "Sonstiges"), more, null);
         int bottom = y;
         return glossaryBlock(ui, x, bottom + 2, w);
+    }
+
+    static int evidenceColor(Evidence e) {
+        return switch (e == null ? Evidence.NOT_OBSERVED : e) {
+            case OBSERVED -> Theme.GREEN;
+            case CALCULATED -> Theme.BLUE;
+            case ESTIMATED -> Theme.AMBER;
+            case NOT_OBSERVED -> Theme.DIM;
+        };
+    }
+
+    /** "● observed  ● calculated  ● estimated" with their colors; returns the x after the last item. */
+    static int evidenceLegend(Ui ui, int x, int y) {
+        for (Evidence e : new Evidence[]{Evidence.OBSERVED, Evidence.CALCULATED, Evidence.ESTIMATED}) {
+            Draw.circle(ui.g, x, y + 1, 6, evidenceColor(e));
+            ui.text(e.label(), x + 9, y, Theme.MUTED);
+            x += 9 + ui.font.width(e.label()) + 10;
+        }
+        return x;
+    }
+
+    /**
+     * Game mode (kit) with its confidence, then one table per group: metric, you, them, and where the numbers come
+     * from. Every value is coloured by its evidence so observed counts never look like estimates.
+     */
+    private int modeBlock(Ui ui, int x, int y, int w) {
+        if (modeRes == null) return y;
+        GameMode.Result m = modeRes.mode();
+        String h = Theme.head(t("Режим игры", "Game mode", "Spielmodus"));
+        ui.text(h, x, y + 3, Theme.ACCENT);
+        ui.info(x + ui.font.width(h) + 6, y + 2, Help.modeAndEvidence());
+        ui.g.fill(x + ui.font.width(h) + 6 + Ui.INFO + 6, y + 7, x + w, y + 8, Theme.BORDER);
+        y += 16;
+        int ch = 16 + LINE * 2 + 6;
+        box(ui, x, y, w, ch, false);
+        Evidence.Confidence c = m.confidence();
+        String conf = c.level().label() + " · " + c.pct() + "%";
+        int cw = ui.font.width(conf);
+        ui.text(Draw.ellipsize(ui.font, Theme.head(m.mode().label()), w - cw - 24), x + 6, y + 5, Theme.TEXT_STRONG);
+        Draw.round(ui.g, x + w - cw - 12, y + 3, cw + 6, 11, 2, Theme.alpha(evidenceColor(c.evidence()), 0x40));
+        ui.text(conf, x + w - cw - 9, y + 5, evidenceColor(c.evidence()));
+        ui.text(Draw.ellipsize(ui.font, m.mode().description(), w - 12), x + 6, y + 17, Theme.MUTED);
+        StringBuilder alt = new StringBuilder(t("Основа: ", "Based on: ", "Grundlage: ") + m.source() + " · " + c.evidence().label());
+        for (int i = 1; i < Math.min(3, m.ranking().size()); i++) {
+            alt.append(i == 1 ? t(" · также: ", " · also: ", " · auch: ") : ", ").append(m.ranking().get(i).mode().label());
+        }
+        ui.text(Draw.ellipsize(ui.font, alt.toString(), w - 12), x + 6, y + 17 + LINE, Theme.DIM);
+        y += ch + 6;
+        boolean narrow = w < 300;
+        int colYou = x + (int) (w * (narrow ? 0.56 : 0.46)), colThem = x + (int) (w * (narrow ? 0.74 : 0.60));
+        for (ModeStats.Group g : modeRes.groups()) {
+            int rows = g.metrics().size();
+            int gh = 16 + rows * LINE + 6;
+            box(ui, x, y, w, gh, false);
+            ui.text(Draw.ellipsize(ui.font, Theme.head(g.title()), colYou - x - 10), x + 6, y + 4, Theme.TEXT_STRONG);
+            ui.textRight(t("вы", "you", "du"), colYou + 14, y + 4, Theme.DIM);
+            ui.textRight(t("они", "them", "Gegner"), colThem + 26, y + 4, Theme.DIM);
+            if (!narrow) ui.textRight(t("источник", "source", "Quelle"), x + w - 6, y + 4, Theme.DIM);
+            int ry = y + 16;
+            for (ModeStats.Metric mt : g.metrics()) {
+                ui.text(Draw.ellipsize(ui.font, mt.label(), colYou - x - 30), x + 6, ry, Theme.MUTED);
+                if (mt.help() != null && ui.hover(x, ry - 1, colYou - x - 20, LINE)) ui.tooltip(mt.help());
+                ui.textRight(mt.you(), colYou + 14, ry, evidenceColor(mt.youConf().evidence()));
+                if (mt.them() != null) ui.textRight(mt.them(), colThem + 26, ry, evidenceColor(mt.themConf().evidence()));
+                Evidence.Confidence wc = mt.youConf();
+                if (mt.themConf() != null && mt.themConf().pct() < wc.pct()) wc = mt.themConf();
+                String src = narrow ? wc.evidence().tag() + " " + wc.pct() + "%" : wc.text();
+                int room = x + w - 6 - (colThem + 34);
+                if (room > 20) ui.textRight(Draw.ellipsize(ui.font, src, room), x + w - 6, ry, evidenceColor(wc.evidence()));
+                ry += LINE;
+            }
+            y += gh + 6;
+        }
+        evidenceLegend(ui, x + 2, y + 1);
+        return y + LINE + 6;
     }
 
     /** A titled group of cards; the title links to the matching page. */

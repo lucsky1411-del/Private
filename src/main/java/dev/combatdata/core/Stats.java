@@ -104,6 +104,7 @@ public final class Stats {
             if (f.opponent() != null) {
                 if (e instanceof AttackEvent a && !f.opponent().equals(a.target())) continue;
                 if (e instanceof IncomingHitEvent h && !f.opponent().equals(h.attacker())) continue;
+                if (e instanceof ActionEvent a && !a.self() && a.who() != null && !f.opponent().equals(a.who())) continue;
             }
             ev.add(e);
         }

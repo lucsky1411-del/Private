@@ -12,6 +12,13 @@ statistics and charts in game. It only observes: nothing is sent over the networ
   strafing and jumping opponents, flicks, aim in the air and by distance, with concrete tips on what to change.
 - Jump reset, W-tap, combos, trades and 3 block hit analysis.
 - Charts, per-fight breakdown, top-down fight replay and progress across recordings.
+- Game modes: the kit (sword, axe & shield, mace, crystal, pot, UHC, SMP, bow) is recognised from your inventory and
+  the fight, with a confidence. Pearls, potions, golden apples, totem pops, crystals, anchors, shield disables, mace
+  smashes, arrows and deaths are recorded for you and your opponent; rounds are split at deaths.
+- Evidence on every mode value: observed (green), calculated (blue) or estimated (yellow), with a confidence
+  percentage ("full confidence" from 90%).
+- Replay: actions as tags over the players and marks on the timeline, a "this moment" panel with the evidence of each
+  event, 0.1x–4x speed and keys (space, ←/→ 5 s, , . one tick, [ ] speed, N/M round).
 - Optional HUD indicators, each movable and resizable: exact health, reach of the last hit, combo, ping,
   attack charge, jump reset timing and 3 block hits (with note block sounds), session totals. They show only
   your own data about what already happened.

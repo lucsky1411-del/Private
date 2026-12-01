@@ -136,6 +136,7 @@ public final class Recorder {
         IncomingCapture.tick(mc);
         InputCapture.tick(mc);
         PositionCapture.tick(mc);
+        ActionCapture.tick(mc);
         FightHud.tick();
         Indicators.tick();
         if (saveQueued && (System.currentTimeMillis() - saveQueuedWall >= SAVE_WAIT_MS

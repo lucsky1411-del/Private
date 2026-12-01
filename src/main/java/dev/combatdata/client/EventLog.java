@@ -38,6 +38,9 @@ public final class EventLog {
             case PingEvent p -> null;
             case InputEvent in -> null;
             case PositionEvent p -> null;
+            case ActionEvent a -> (a.self() ? "я: " : a.whoName() + ": ") + a.action() + (a.item() != null ? " (" + a.item() + ")" : "")
+                    + (Double.isFinite(a.value()) ? String.format(Locale.ROOT, ", %.2f", a.value()) : "") + ", " + a.evidenceOr();
+            case KitEvent k -> "инвентарь: " + k.items().size() + " предметов";
         };
         if (s != null) CombatDataClient.LOG.info("[CD] t={} {}", formatTime(e.t()), s);
     }

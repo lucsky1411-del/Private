@@ -1,18 +1,26 @@
 package dev.combatdata.ui;
 
+import dev.combatdata.core.ActionEvent;
 import dev.combatdata.core.AttackEvent;
+import dev.combatdata.core.Evidence;
+import dev.combatdata.core.Event;
+import dev.combatdata.core.IncomingHitEvent;
 import dev.combatdata.core.JumpResetEvaluator;
+import dev.combatdata.core.ModeStats;
+import dev.combatdata.core.Outcome;
 import dev.combatdata.core.PositionEvent;
 import dev.combatdata.core.Replay;
 import net.minecraft.client.gui.GuiGraphics;
+import org.lwjgl.glfw.GLFW;
 import static dev.combatdata.core.Lang.t;
 
 import java.util.List;
 import java.util.UUID;
 
 final class ReplayView {
-    private static final String[] SPEEDS = {"0.25x", "0.5x", "1x", "2x"};
-    private static final double[] SPEED = {0.25, 0.5, 1, 2};
+    private static final String[] SPEEDS = {"0.1x", "0.25x", "0.5x", "1x", "2x", "4x"};
+    private static final double[] SPEED = {0.1, 0.25, 0.5, 1, 2, 4};
+    private static final long SKIP_MS = 5000, TICK_MS = 50, MOMENT_MS = 1500;
     private static final int BAR = 18, TRAIL_MS = 1000, FLASH_MS = 300, TAG_MS = 900;
     private static final int SHADOW = 0x90000000;
     private static final double MIN_ZOOM = 0.15, MAX_ZOOM = 4;
@@ -23,11 +31,40 @@ final class ReplayView {
     private double span = Replay.MIN_SPAN, zoom = 1;
     private long time = -1;
     private boolean playing, scrubbing;
-    private int speed = 2;
+    private int speed = 3;
+    private List<ActionEvent> actions = List.of();
+    private List<ModeStats.Round> rounds = List.of();
+    private List<Event> moments = List.of();
     private long lastNs;
     private int sx, sy, sw, vx, vy, vw, vh;
 
     void set(List<PositionEvent> f, UUID opponent, List<JumpResetEvaluator.Attempt> jr) {
+        set(f, opponent, jr, List.of(), List.of());
+    }
+
+    /**
+     * events: the shown part of the recording; actions of us, the opponent and players on the map are drawn, hits
+     * and actions feed the "this moment" panel with their evidence. rounds: boundaries for N/M.
+     */
+    void set(List<PositionEvent> f, UUID opponent, List<JumpResetEvaluator.Attempt> jr, List<Event> events,
+             List<ModeStats.Round> roundList) {
+        List<ActionEvent> acts = new java.util.ArrayList<>();
+        List<Event> mom = new java.util.ArrayList<>();
+        long s0 = f.isEmpty() ? 0 : f.get(0).t(), s1 = f.isEmpty() ? 0 : f.get(f.size() - 1).t();
+        for (Event e : events) {
+            if (e.t() < s0 - MOMENT_MS || e.t() > s1) continue;
+            if (e instanceof ActionEvent a) {
+                acts.add(a);
+                mom.add(a);
+            } else if (e instanceof AttackEvent a && (opponent == null || opponent.equals(a.target()))) mom.add(a);
+            else if (e instanceof IncomingHitEvent h && (opponent == null || opponent.equals(h.attacker()))) mom.add(h);
+        }
+        // Attacks enter the buffer when confirmed, so the list is only roughly in time order.
+        acts.sort(java.util.Comparator.comparingLong(Event::t));
+        mom.sort(java.util.Comparator.comparingLong(Event::t));
+        actions = acts;
+        moments = mom;
+        rounds = roundList;
         frames = f;
         opp = opponent;
         attempts = jr;
@@ -54,6 +91,60 @@ final class ReplayView {
 
     private long end() {
         return frames.isEmpty() ? 0 : frames.get(frames.size() - 1).t();
+    }
+
+    /** Replay hotkeys: space, arrows, comma/period, brackets, N/M. */
+    boolean key(int k) {
+        if (frames.isEmpty()) return false;
+        switch (k) {
+            case GLFW.GLFW_KEY_SPACE -> togglePlay();
+            case GLFW.GLFW_KEY_LEFT -> jump(-SKIP_MS);
+            case GLFW.GLFW_KEY_RIGHT -> jump(SKIP_MS);
+            case GLFW.GLFW_KEY_COMMA -> step(-1);
+            case GLFW.GLFW_KEY_PERIOD -> step(1);
+            case GLFW.GLFW_KEY_LEFT_BRACKET -> speed = Math.max(0, speed - 1);
+            case GLFW.GLFW_KEY_RIGHT_BRACKET -> speed = Math.min(SPEED.length - 1, speed + 1);
+            case GLFW.GLFW_KEY_N -> round(-1);
+            case GLFW.GLFW_KEY_M -> round(1);
+            default -> {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void togglePlay() {
+        if (!playing && time >= end()) time = start();
+        playing = !playing;
+        lastNs = System.nanoTime();
+    }
+
+    private void jump(long ms) {
+        boolean was = playing;
+        seek(time + ms);
+        playing = was && time < end();
+        lastNs = System.nanoTime();
+    }
+
+    /** Start of the previous or next round; the current round's start first when going back from its middle. */
+    private void round(int dir) {
+        if (rounds.isEmpty()) return;
+        long target = -1;
+        if (dir > 0) {
+            for (ModeStats.Round r : rounds) if (r.to() > time + 100) { target = r.to(); break; }
+        } else {
+            for (int i = rounds.size() - 1; i >= 0; i--) {
+                long b = rounds.get(i).to();
+                if (b < time - 1000) { target = b; break; }
+            }
+            if (target < 0) target = start();
+        }
+        if (target >= 0) seek(target);
+    }
+
+    private int roundIndex() {
+        for (int i = 0; i < rounds.size(); i++) if (time <= rounds.get(i).to()) return i;
+        return rounds.size();
     }
 
     boolean scrolled(double mx, double my, double dy) {
@@ -171,7 +262,17 @@ final class ReplayView {
         }
         player(g, v, f.x(), f.z(), f.yaw(), myLift, body, Theme.GREEN);
         jumpTag(ui, mx, mz - raise(myLift, v) - body / 2 - 11);
+        actionTags(ui, v, f, i, body);
         g.disableScissor();
+        moment(ui, x, y, w);
+        if (!rounds.isEmpty()) {
+            int ri = roundIndex();
+            String rt = t("Раунд ", "Round ", "Runde ") + Math.min(ri + 1, rounds.size() + 1) + " / " + (rounds.size() + (rounds.get(rounds.size() - 1).to() < end() ? 1 : 0));
+            ui.text(rt, x + 4, y + h - 12, Theme.MUTED);
+        }
+        String keys = t("пробел ▶ · ←/→ 5 с · ,/. тик · [ ] скорость · N/M раунд", "space ▶ · ←/→ 5 s · ,/. tick · [ ] speed · N/M round",
+                "Leertaste ▶ · ←/→ 5 s · ,/. Tick · [ ] Tempo · N/M Runde");
+        if (ui.font.width(keys) < w - 120) ui.textRight(keys, x + w - 4, y + h - 12, Theme.DIM);
         ui.text(t("клетка: ", "cell: ", "Zelle: ") + cell + t(cell == 1 ? " блок" : " блоков", cell == 1 ? " block" : " blocks", cell == 1 ? " Block" : " Blöcke")
                 + t(" · колесо: масштаб", " · wheel: zoom", " · Mausrad: Zoom"), x + 4, y + 3, Theme.DIM);
     }
@@ -244,12 +345,7 @@ final class ReplayView {
         int bx = x;
         ui.button(bx, y + 1, 16, 16, "‹", Ui.Kind.GHOST, true, () -> step(-1));
         bx += 18;
-        boolean atEnd = time >= end();
-        ui.button(bx, y + 1, 20, 16, playing ? "II" : "▶", Ui.Kind.SECONDARY, true, () -> {
-            if (!playing && atEnd) time = start();
-            playing = !playing;
-            lastNs = System.nanoTime();
-        });
+        ui.button(bx, y + 1, 20, 16, playing ? "II" : "▶", Ui.Kind.SECONDARY, true, this::togglePlay);
         bx += 22;
         ui.button(bx, y + 1, 16, 16, "›", Ui.Kind.GHOST, true, () -> step(1));
         bx += 20;
@@ -274,9 +370,105 @@ final class ReplayView {
             int px = sx + (int) ((p.t() - s) * sw / len);
             g.fill(px, sy - 2, px + 1, sy + 5, p.color());
         }
+        for (ActionEvent a : actions) {
+            if (a.t() < s || a.t() > end()) continue;
+            int px = sx + (int) ((a.t() - s) * sw / len);
+            g.fill(px, sy + 4, px + 1, sy + 8, actionColor(a));
+        }
+        for (ModeStats.Round r : rounds) {
+            if (r.to() < s || r.to() > end()) continue;
+            int px = sx + (int) ((r.to() - s) * sw / len);
+            g.fill(px, sy - 4, px + 1, sy + 8, Theme.TEXT_STRONG);
+        }
         int kx = sx + (int) ((time - s) * sw / len);
         g.fill(sx, sy, kx, sy + 3, Theme.ACCENT);
         Draw.circle(g, kx - 3, sy - 2, 7, ui.hover(sx - 2, sy - 4, sw + 4, 12) || scrubbing ? Theme.TEXT_STRONG : Theme.ACCENT);
+    }
+
+    static int actionColor(ActionEvent a) {
+        return switch (a.action()) {
+            case TOTEM_POP, DEATH -> Theme.RED;
+            case PEARL, WIND_CHARGE -> Theme.BLUE;
+            case SPLASH_POTION, DRINK, GAPPLE -> Theme.AMBER;
+            case CRYSTAL_PLACE, CRYSTAL_BREAK, ANCHOR -> 0xFFC070F0;
+            default -> Theme.TEXT;
+        };
+    }
+
+    /** Tags over players for actions in the last TAG_MS: "pearl", "totem!", with an evidence letter when not observed. */
+    private void actionTags(Ui ui, View v, PositionEvent f, int i, int body) {
+        int stackMe = 0, stackOpp = 0;
+        for (int k = actions.size() - 1; k >= 0; k--) {
+            ActionEvent a = actions.get(k);
+            if (a.t() > time || time - a.t() > TAG_MS) continue;
+            double wx, wz;
+            int stack;
+            UUID who = a.who();
+            if (a.self()) {
+                wx = f.x();
+                wz = f.z();
+                stack = stackMe++;
+            } else {
+                PositionEvent.Other o = who == null ? null : f.find(who);
+                if (o == null) continue;
+                wx = o.x();
+                wz = o.z();
+                stack = who.equals(opp) ? stackOpp++ : 0;
+            }
+            if (stack > 2) continue;
+            double lift = Replay.lift(frames, i, a.self() ? null : who);
+            String text = a.action().shortLabel() + (a.evidenceOr() == Evidence.OBSERVED ? "" : " " + a.evidenceOr().tag());
+            int tw = ui.font.width(text) + 6;
+            int tx = v.x(wx), ty = v.y(wz) - raise(lift, v) + body / 2 + 4 + stack * 12;
+            Draw.round(ui.g, tx - tw / 2, ty - 2, tw, 11, 2, Theme.alpha(Theme.WINDOW, 0xD0));
+            ui.textCenter(text, tx, ty, actionColor(a));
+        }
+    }
+
+    /** "This moment": the events of the last MOMENT_MS with where each value comes from. */
+    private void moment(Ui ui, int x, int y, int w) {
+        if (w < 260) return;
+        java.util.List<String> lines = new java.util.ArrayList<>();
+        java.util.List<Integer> colors = new java.util.ArrayList<>();
+        for (int k = moments.size() - 1; k >= 0 && lines.size() < 4; k--) {
+            Event e = moments.get(k);
+            if (e.t() > time || time - e.t() > MOMENT_MS) continue;
+            String text;
+            Evidence ev;
+            switch (e) {
+                case AttackEvent a -> {
+                    boolean hit = a.outcome() == Outcome.HIT_CONFIRMED;
+                    text = (hit ? t("ваш удар", "your hit", "dein Treffer") : a.outcome() == Outcome.MISS ? t("промах", "miss", "Fehlschlag")
+                            : t("удар без подтв.", "unconfirmed hit", "unbestätigter Treffer"))
+                            + (Double.isFinite(a.reach()) ? " · " + Fmt.num(a.reach(), 2) + t(" бл.", " bl.", " Bl.") : "");
+                    ev = hit ? Evidence.CALCULATED : a.outcome() == Outcome.MISS ? Evidence.CALCULATED : Evidence.ESTIMATED;
+                }
+                case IncomingHitEvent h -> {
+                    text = t("удар по вам", "hit on you", "Treffer auf dich")
+                            + (Double.isFinite(h.reach()) ? " · " + Fmt.num(h.reach(), 2) + t(" бл.", " bl.", " Bl.") : "");
+                    ev = Double.isFinite(h.reach()) ? Evidence.CALCULATED : Evidence.OBSERVED;
+                }
+                case ActionEvent a -> {
+                    text = (a.self() ? t("вы: ", "you: ", "du: ") : (a.whoName() == null ? "?" : a.whoName()) + ": ") + a.action().label()
+                            + (a.action() == ActionEvent.Action.GAPPLE && Double.isFinite(a.value()) ? " · " + Fmt.num(a.value() / 20.0, 1) + t(" с", " s") : "");
+                    ev = a.evidenceOr();
+                }
+                default -> {
+                    continue;
+                }
+            }
+            lines.add(text + " · " + ev.label());
+            colors.add(StatsView.evidenceColor(ev));
+        }
+        if (lines.isEmpty()) return;
+        int pw = 0;
+        for (String l : lines) pw = Math.max(pw, ui.font.width(l));
+        pw = Math.min(pw + 10, w / 2);
+        int ph = lines.size() * 11 + 6, px = x + w - pw - 4, py = y + 4;
+        Draw.round(ui.g, px, py, pw, ph, 3, Theme.alpha(Theme.WINDOW, 0xD8));
+        for (int k = 0; k < lines.size(); k++) {
+            ui.text(Draw.ellipsize(ui.font, lines.get(k), pw - 10), px + 5, py + 4 + k * 11, colors.get(k));
+        }
     }
 
     private void step(int dir) {

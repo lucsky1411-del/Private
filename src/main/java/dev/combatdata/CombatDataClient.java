@@ -69,6 +69,7 @@ public final class CombatDataClient implements ClientModInitializer {
         INDICATORS = KeyBindingHelper.registerKeyBinding(
                 new KeyMapping("key.combatdata.toggle_indicators", GLFW.GLFW_KEY_UNKNOWN, category));
         Commands.register();
+        dev.combatdata.client.ActionCapture.register();
         ClientTickEvents.END_CLIENT_TICK.register(mc -> Safe.run("тик", () -> Recorder.onTick(mc)));
         ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> Safe.run("выход из игры", () -> Recorder.onStopping(mc)));
         HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, Identifier.fromNamespaceAndPath(MOD_ID, "rec"),
