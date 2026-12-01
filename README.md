@@ -35,6 +35,9 @@ statistics and charts in game. It only observes: nothing is sent over the networ
 - Overlay menu (U or "Overlay ⚙"): switch every element of the replay overlay on or off (analysis panel and its
   parts, players, held items, inventory, combo, name tags, hitboxes, look, hit lines, markers, labels, spacing,
   trails, held item, key help); remembered for the next replay. Presets: all on, minimal, default.
+- Arrange mode (L or "Arrange…" in the overlay menu): drag the player list, inventory, combo counter and moment box
+  anywhere, resize them by the corner or the mouse wheel, put the analysis panel left or right and make it wider or
+  narrower. The layout is saved relative to the window size; "Reset" restores the default.
 - Replay: actions as tags over the players and marks on the timeline, a "this moment" panel with the evidence of each
   event, 0.1x–4x speed and keys (space, ←/→ 5 s, , . one tick, [ ] speed, N/M round).
 - Optional HUD indicators, each movable and resizable: exact health, reach of the last hit, combo, ping,

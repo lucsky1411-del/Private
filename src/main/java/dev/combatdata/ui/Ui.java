@@ -75,6 +75,11 @@ public final class Ui {
         tip = text;
     }
 
+    /** The tooltip set this frame, if any (to hand it from a scaled sub-view to the screen's Ui). */
+    String pendingTip() {
+        return tip;
+    }
+
     private void drawI(int x, int y, boolean hov) {
         // "i" built from two fills: the Minecraft font renders it offset and too thin for a 9x9 circle.
         int c = hov ? Theme.ON_ACCENT : Theme.TEXT;

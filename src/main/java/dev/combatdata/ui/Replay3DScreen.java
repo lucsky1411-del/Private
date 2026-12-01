@@ -134,9 +134,7 @@ public final class Replay3DScreen extends Screen {
     private final List<ReplayAnalysis.Item> items;
     private final CameraPath path = new CameraPath();
     private boolean pathPlaying;
-    private float invScale = 1;
-    private int invX, invY;
-    private String hoverStack;
+
     private int selected = -1, listScroll;
     private int panelX, panelY, panelW, panelH;
     private List<Replay3DState.Quad> fluidQuads = List.of();
@@ -146,8 +144,10 @@ public final class Replay3DScreen extends Screen {
     /** Width of the 3D view: the analysis panel gets its own column so it never covers the fight. */
     private int viewW;
 
+    private int viewX;
+
     private int panelWidth() {
-        return Math.max(170, Math.min(240, (int) (width / 3.5)));
+        return (int) Math.max(140, Math.min(width * 0.5, Math.max(170, Math.min(240, (int) (width / 3.5))) * panelScale));
     }
 
     public Replay3DScreen(Screen parent, Recording rec, long startT) {
@@ -156,6 +156,7 @@ public final class Replay3DScreen extends Screen {
         this.model = new Replay3D(rec);
         follow = model.self();
         items = ReplayAnalysis.items(model);
+        loadLayout();
         for (String n : dev.combatdata.CombatDataClient.settings().replayHidden) {
             try {
                 off.add(Layer.valueOf(n));
@@ -253,14 +254,16 @@ public final class Replay3DScreen extends Screen {
         List<Replay3DState.BlockDraw> bd = blocks();
         List<Replay3DState.Quad> quads = new ArrayList<>(fluidQuads);
         if (on(Layer.MARKERS)) hitMarkers(quads);
-        viewW = on(Layer.ANALYSIS) && hud ? width - panelWidth() - 8 : width;
-        g.guiRenderState.submitPicturesInPictureState(new Replay3DState(0, 0, viewW, height, null,
+        boolean panelShown = on(Layer.ANALYSIS) && hud;
+        viewW = panelShown ? width - panelWidth() - 8 : width;
+        viewX = panelShown && panelLeft ? width - viewW : 0;
+        g.guiRenderState.submitPicturesInPictureState(new Replay3DState(viewX, 0, viewX + viewW, height, null,
                 new Replay3DState.Scene(camPos[0], camPos[1], camPos[2], camRot[0], camRot[1], fov, avatars, bd, lines, quads)));
         labels(ui, other);
         if (cam == Cam.FIRST && pk == null && on(Layer.HELD)) heldItem(ui);
         if (hud) hud(ui);
-        if (overlayMenu) overlayMenu(ui);
         else ui.text(t("H — показать интерфейс", "H — show interface", "H — Oberfläche zeigen"), 6, 6, 0xC0FFFFFF);
+        if (overlayMenu) overlayMenu(ui);
         ui.drawTip(width, height);
     }
 
@@ -519,16 +522,17 @@ public final class Replay3DScreen extends Screen {
         // Top left: what is shown.
         String title = "3D-Replay · " + camName() + (follow != null && cam != Cam.FREE && cam != Cam.ORBIT ? " · " + model.name(follow) : "");
         int tw = font.width(title) + 10;
-        Draw.round(g, 4, 4, tw, 14, 3, 0xB0000000);
-        ui.text(title, 9, 7, 0xFFFFFFFF);
-        if (on(Layer.PLAYERS)) players(ui, 4, 22);
-        if (on(Layer.INVENTORY)) inventoryPanel(ui);
-        if (on(Layer.COMBO)) combo(ui);
+        Draw.round(g, viewX + 4, 4, tw, 14, 3, 0xB0000000);
+        ui.text(title, viewX + 9, 7, 0xFFFFFFFF);
         if (on(Layer.ANALYSIS)) panel(ui);
-        else if (on(Layer.MOMENT)) moment(ui);
+        if (on(Layer.PLAYERS)) widget(ui, Widget.PLAYERS, this::players);
+        if (on(Layer.INVENTORY)) widget(ui, Widget.INVENTORY, this::inventoryPanel);
+        if (on(Layer.COMBO)) widget(ui, Widget.COMBO, this::combo);
+        if (!on(Layer.ANALYSIS) && on(Layer.MOMENT)) widget(ui, Widget.MOMENT, this::moment);
+        if (editMode) editToolbar(ui);
         if (pathPlaying) {
             String n = t("Камерный путь", "Camera path", "Kamerafahrt") + " · " + path.keys().size() + t(" ключей", " keys", " Keys");
-            ui.textCenter(n, viewW / 2, 22, 0xFFFFD050);
+            ui.textCenter(n, viewX + viewW / 2, 22, 0xFFFFD050);
         }
         if (!model.hasTerrain()) {
             String n = t("Блоки не записаны: видны только игроки", "Blocks not recorded: only players are shown", "Blöcke nicht aufgenommen: nur Spieler sichtbar");
@@ -572,9 +576,9 @@ public final class Replay3DScreen extends Screen {
             ui.chip(x, y + 2, font.width(ar) + 12, ar, on(Layer.RAYS), () -> toggle(Layer.RAYS));
         }
         timeline(ui, 6, height - BAR_H + 2, width - 12);
-        String keys = t("пробел ▶ · ←/→ 5 с · ,/. тик · [ ] скорость · N/M раунд · C камера · V игрок · U оверлей · Tab анализ · I инвентарь · ↑/↓ события · T следы · G дистанция · K ключ, P путь · O/J/H",
-                "space ▶ · ←/→ 5 s · ,/. tick · [ ] speed · N/M round · C camera · V player · U overlay · Tab analysis · I inventory · ↑/↓ events · T trails · G spacing · K key, P path · O/J/H",
-                "Leertaste ▶ · ←/→ 5 s · ,/. Tick · [ ] Tempo · N/M Runde · C Kamera · V Spieler · U Overlay · Tab Analyse · I Inventar · ↑/↓ Ereignisse · T Spuren · G Abstand · K Key, P Fahrt · O/J/H");
+        String keys = t("пробел ▶ · ←/→ 5 с · ,/. тик · [ ] скорость · N/M раунд · C камера · V игрок · U оверлей · L расстановка · Tab анализ · I инвентарь · ↑/↓ события · T следы · G дистанция · K ключ, P путь · O/J/H",
+                "space ▶ · ←/→ 5 s · ,/. tick · [ ] speed · N/M round · C camera · V player · U overlay · L arrange · Tab analysis · I inventory · ↑/↓ events · T trails · G spacing · K key, P path · O/J/H",
+                "Leertaste ▶ · ←/→ 5 s · ,/. Tick · [ ] Tempo · N/M Runde · C Kamera · V Spieler · U Overlay · L Anordnen · Tab Analyse · I Inventar · ↑/↓ Ereignisse · T Spuren · G Abstand · K Key, P Fahrt · O/J/H");
         if (on(Layer.KEYS)) ui.text(Draw.ellipsize(font, keys, width - 12), 6, y - 14, 0xD0FFFFFF);
     }
 
@@ -596,7 +600,8 @@ public final class Replay3DScreen extends Screen {
     }
 
     /** Health bars of everyone in view; click a name to follow that player. */
-    private void players(Ui ui, int x, int y) {
+    private int[] players(Ui ui) {
+        int x = 0, y = 0, rowsDrawn = 0;
         for (UUID id : model.playersAt(time)) {
             PoseEvent.Pose p = model.poseAt(id, time);
             if (p == null) continue;
@@ -622,7 +627,14 @@ public final class Replay3DScreen extends Screen {
             ui.click(x, y, w, 20, () -> follow = id);
             if (ui.hover(x, y, w, 20)) ui.tooltip(t("Клик: следить за игроком", "Click: follow this player", "Klick: diesem Spieler folgen"));
             y += 23;
+            rowsDrawn++;
         }
+        if (rowsDrawn == 0 && editMode) {
+            Draw.round(ui.g, 0, 0, 160, 20, 3, 0x80000000);
+            ui.text(t("Игроки", "Players", "Spieler"), 5, 6, 0xFF909090);
+            rowsDrawn = 1;
+        }
+        return new int[]{160 + 36, Math.max(20, rowsDrawn * 23 - 3)};
     }
 
     private void timeline(Ui ui, int x, int y, int w) {
@@ -669,7 +681,7 @@ public final class Replay3DScreen extends Screen {
     }
 
     /** Events of the last moment with where each value comes from (observed, calculated, estimated). */
-    private void moment(Ui ui) {
+    private int[] moment(Ui ui) {
         List<String> lines = new ArrayList<>();
         List<Integer> colors = new ArrayList<>();
         List<Event> ev = new ArrayList<>();
@@ -706,13 +718,18 @@ public final class Replay3DScreen extends Screen {
             lines.add(text + " · " + evd.label());
             colors.add(StatsView.evidenceColor(evd));
         }
-        if (lines.isEmpty()) return;
-        int pw = 0;
-        for (String l : lines) pw = Math.max(pw, font.width(l));
-        pw = Math.min(pw + 10, width / 2);
-        int ph = lines.size() * 11 + 6, px = width - pw - 4, py = 4;
-        Draw.round(ui.g, px, py, pw, ph, 3, 0xC0000000);
-        for (int k = 0; k < lines.size(); k++) ui.text(Draw.ellipsize(font, lines.get(k), pw - 10), px + 5, py + 4 + k * 11, colors.get(k));
+        if (lines.isEmpty()) {
+            if (!editMode) return new int[]{200, 17};
+            lines.add(t("Текущий момент", "This moment", "Aktueller Moment"));
+            colors.add(0xFF909090);
+        }
+        int pw = 200;
+        for (String l : lines) pw = Math.max(pw, font.width(l) + 10);
+        pw = Math.min(pw, 320);
+        int ph = lines.size() * 11 + 6;
+        Draw.round(ui.g, 0, 0, pw, ph, 3, 0xC0000000);
+        for (int k = 0; k < lines.size(); k++) ui.text(Draw.ellipsize(font, lines.get(k), pw - 10), 5, 4 + k * 11, colors.get(k));
+        return new int[]{pw, ph};
     }
 
     // ---------------------------------------------------------------- input
@@ -768,6 +785,179 @@ public final class Replay3DScreen extends Screen {
         if (cam == Cam.FREE || cam == Cam.ORBIT) cam = Cam.THIRD;
     }
 
+    // ---------------------------------------------------------------- layout
+
+    /** Overlay parts that can be moved and resized in the arrange mode (L). */
+    enum Widget {
+        PLAYERS("Игроки", "Players", "Spieler"), INVENTORY("Инвентарь", "Inventory", "Inventar"),
+        COMBO("Комбо", "Combo", "Combo"), MOMENT("Текущий момент", "This moment", "Aktueller Moment");
+
+        final String ru, en, de;
+
+        Widget(String ru, String en, String de) {
+            this.ru = ru;
+            this.en = en;
+            this.de = de;
+        }
+    }
+
+    /** Top-left corner as a fraction of the screen, so a layout fits any window size, and a scale. */
+    record Place(float fx, float fy, float scale) {
+    }
+
+    private final EnumMap<Widget, Place> places = new EnumMap<>(Widget.class);
+    private final EnumMap<Widget, int[]> sizes = new EnumMap<>(Widget.class);
+    /** Screen rectangle of each widget drawn this frame: x, y, w, h. */
+    private final EnumMap<Widget, int[]> rects = new EnumMap<>(Widget.class);
+    private boolean editMode, panelLeft, resizing;
+    private float panelScale = 1;
+    private Widget dragWidget;
+    private double grabX, grabY;
+
+    private Place place(Widget w) {
+        Place p = places.get(w);
+        if (p != null) return p;
+        int[] sz = sizes.getOrDefault(w, new int[]{100, 20});
+        // Defaults: players under the title, inventory bottom left sized to fit, combo in the middle, moment top right.
+        Place d = switch (w) {
+            case PLAYERS -> new Place((viewX + 4f) / width, 22f / height, 1f);
+            case INVENTORY -> {
+                float sc = (float) Math.min(1.0, Math.min(viewW * 0.40 / sz[0], (height - BAR_H - 40) * 0.45 / sz[1]));
+                yield new Place((viewX + 4f) / width, (height - BAR_H - 34 - sz[1] * sc) / height, sc);
+            }
+            case COMBO -> new Place((viewX + viewW / 2f - sz[0] * 0.75f) / width, 0.62f, 1.5f);
+            case MOMENT -> new Place((viewX + viewW - sz[0] - 4f) / width, 4f / height, 1f);
+        };
+        return d;
+    }
+
+    /** Draws a widget at its place and scale; its clicks and tooltip are mapped back to the screen. */
+    private void widget(Ui ui, Widget w, java.util.function.Function<Ui, int[]> draw) {
+        Place p = place(w);
+        int[] sz = sizes.getOrDefault(w, new int[]{100, 20});
+        float sc = p.scale();
+        int ox = (int) Mth.clamp(Math.round(p.fx() * width), 0, Math.max(0, width - sz[0] * sc));
+        int oy = (int) Mth.clamp(Math.round(p.fy() * height), 0, Math.max(0, height - sz[1] * sc));
+        var g = ui.g;
+        g.pose().pushMatrix();
+        g.pose().translate(ox, oy);
+        g.pose().scale(sc);
+        int start = targets.size();
+        Ui local = new Ui(g, font, (int) Math.floor((ui.mx - ox) / sc), (int) Math.floor((ui.my - oy) / sc), targets, 0);
+        int[] got = draw.apply(local);
+        g.pose().popMatrix();
+        sizes.put(w, got);
+        // Click areas back into screen coordinates (none in arrange mode: there a click grabs the widget).
+        List<Ui.Target> added = new ArrayList<>(targets.subList(start, targets.size()));
+        targets.subList(start, targets.size()).clear();
+        if (!editMode) {
+            for (Ui.Target tg : added) {
+                targets.add(new Ui.Target(ox + Math.round(tg.x() * sc), oy + Math.round(tg.y() * sc), Math.round(tg.w() * sc),
+                        Math.round(tg.h() * sc), tg.layer(), tg.action()));
+            }
+            if (local.pendingTip() != null) ui.tooltip(local.pendingTip());
+        }
+        int rw = Math.round(got[0] * sc), rh = Math.round(got[1] * sc);
+        rects.put(w, new int[]{ox, oy, rw, rh});
+        if (editMode) {
+            boolean hov = ui.hover(ox, oy, rw, rh) || dragWidget == w;
+            int c = hov ? 0xFFFFD050 : 0xC0FFFFFF;
+            g.fill(ox - 1, oy - 1, ox + rw + 1, oy, c);
+            g.fill(ox - 1, oy + rh, ox + rw + 1, oy + rh + 1, c);
+            g.fill(ox - 1, oy, ox, oy + rh, c);
+            g.fill(ox + rw, oy, ox + rw + 1, oy + rh, c);
+            g.fill(ox + rw - 5, oy + rh - 5, ox + rw + 2, oy + rh + 2, c);
+            String name = t(w.ru, w.en, w.de) + " · " + Math.round(sc * 100) + "%";
+            Draw.round(g, ox, Math.max(0, oy - 11), font.width(name) + 6, 10, 2, 0xD0000000);
+            ui.text(name, ox + 3, Math.max(1, oy - 10), c);
+        }
+    }
+
+    private boolean grabWidget(double mx, double my) {
+        for (Widget w : Widget.values()) {
+            int[] r = rects.get(w);
+            if (r == null) continue;
+            boolean corner = mx >= r[0] + r[2] - 6 && mx <= r[0] + r[2] + 3 && my >= r[1] + r[3] - 6 && my <= r[1] + r[3] + 3;
+            if (!corner && (mx < r[0] || mx >= r[0] + r[2] || my < r[1] || my >= r[1] + r[3])) continue;
+            dragWidget = w;
+            resizing = corner;
+            grabX = mx - r[0];
+            grabY = my - r[1];
+            return true;
+        }
+        return false;
+    }
+
+    private void dragTo(double mx, double my) {
+        Widget w = dragWidget;
+        Place p = place(w);
+        int[] sz = sizes.getOrDefault(w, new int[]{100, 20});
+        if (resizing) {
+            int[] r = rects.get(w);
+            double sc = Math.max((mx - r[0]) / Math.max(1, sz[0]), (my - r[1]) / Math.max(1, sz[1]));
+            places.put(w, new Place(p.fx(), p.fy(), (float) Mth.clamp(sc, 0.4, 3)));
+        } else {
+            places.put(w, new Place((float) Mth.clamp((mx - grabX) / width, 0, 1), (float) Mth.clamp((my - grabY) / height, 0, 1), p.scale()));
+        }
+    }
+
+    /** Arrange-mode toolbar: panel side and width, reset, done. */
+    private void editToolbar(Ui ui) {
+        var g = ui.g;
+        String side = t("Панель: ", "Panel: ", "Panel: ") + (panelLeft ? t("слева", "left", "links") : t("справа", "right", "rechts"));
+        String narrow = t("Панель −", "Panel −", "Panel −"), wide = t("Панель +", "Panel +", "Panel +");
+        String reset = t("Сбросить", "Reset", "Zurücksetzen"), done = t("Готово", "Done", "Fertig");
+        String hint = t("Тяни, чтобы двигать · угол или колесо: размер", "Drag to move · corner or wheel: size", "Ziehen: verschieben · Ecke oder Mausrad: Größe");
+        int w = ui.buttonWidth(side) + ui.buttonWidth(narrow) + ui.buttonWidth(wide) + ui.buttonWidth(reset) + ui.buttonWidth(done) + 4 * 4 + 12;
+        w = Math.max(w, font.width(hint) + 12);
+        int x0 = (width - w) / 2, y0 = height - BAR_H - 18 - 50;
+        g.nextStratum();
+        Draw.round(g, x0, y0, w, 40, 4, 0xF0181C22);
+        ui.textCenter(hint, width / 2, y0 + 5, 0xFFFFD050);
+        int x = x0 + 6, y = y0 + 18;
+        ui.button(x, y, ui.buttonWidth(side), 16, side, Ui.Kind.SECONDARY, true, () -> { panelLeft = !panelLeft; saveLayout(); });
+        x += ui.buttonWidth(side) + 4;
+        ui.button(x, y, ui.buttonWidth(narrow), 16, narrow, Ui.Kind.GHOST, true, () -> { panelScale = Math.max(0.6f, panelScale - 0.1f); saveLayout(); });
+        x += ui.buttonWidth(narrow) + 4;
+        ui.button(x, y, ui.buttonWidth(wide), 16, wide, Ui.Kind.GHOST, true, () -> { panelScale = Math.min(1.8f, panelScale + 0.1f); saveLayout(); });
+        x += ui.buttonWidth(wide) + 4;
+        ui.button(x, y, ui.buttonWidth(reset), 16, reset, Ui.Kind.GHOST, true, () -> {
+            places.clear();
+            panelLeft = false;
+            panelScale = 1;
+            saveLayout();
+        });
+        x += ui.buttonWidth(reset) + 4;
+        ui.button(x, y, ui.buttonWidth(done), 16, done, Ui.Kind.PRIMARY, true, () -> { editMode = false; saveLayout(); });
+    }
+
+    private void saveLayout() {
+        List<String> out = new ArrayList<>();
+        for (Map.Entry<Widget, Place> e : places.entrySet()) {
+            Place p = e.getValue();
+            out.add(String.format(Locale.ROOT, "%s:%.4f:%.4f:%.3f", e.getKey().name(), p.fx(), p.fy(), p.scale()));
+        }
+        out.add(String.format(Locale.ROOT, "PANEL:%s:%.3f", panelLeft ? "left" : "right", panelScale));
+        dev.combatdata.CombatDataClient.settings().replayLayout = out;
+        dev.combatdata.CombatDataClient.saveSettings();
+    }
+
+    private void loadLayout() {
+        for (String s : dev.combatdata.CombatDataClient.settings().replayLayout) {
+            String[] p = s.split(":");
+            try {
+                if (p[0].equals("PANEL") && p.length >= 3) {
+                    panelLeft = p[1].equals("left");
+                    panelScale = (float) Mth.clamp(Float.parseFloat(p[2]), 0.6, 1.8);
+                } else if (p.length >= 4) {
+                    places.put(Widget.valueOf(p[0]), new Place(Float.parseFloat(p[1]), Float.parseFloat(p[2]),
+                            (float) Mth.clamp(Float.parseFloat(p[3]), 0.4, 3)));
+                }
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- overlay menu
 
     /** Checklist of every overlay element; changes apply at once and are remembered for the next replay. */
@@ -813,6 +1003,9 @@ public final class Replay3DScreen extends Screen {
         bx += ui.buttonWidth(minimal) + 4;
         ui.button(bx, by, ui.buttonWidth(def), 16, def, Ui.Kind.GHOST, true, () -> { off.clear(); off.add(Layer.INVENTORY); save(); });
         ui.button(x0 + w - 8 - ui.buttonWidth(close), by, ui.buttonWidth(close), 16, close, Ui.Kind.PRIMARY, true, () -> overlayMenu = false);
+        String arrange = t("Расставить… (L)", "Arrange… (L)", "Anordnen… (L)");
+        ui.button(x0 + w - 12 - ui.buttonWidth(close) - ui.buttonWidth(arrange), by, ui.buttonWidth(arrange), 16, arrange, Ui.Kind.SECONDARY, true,
+                () -> { overlayMenu = false; editMode = true; });
     }
 
     // ---------------------------------------------------------------- analysis
@@ -874,10 +1067,10 @@ public final class Replay3DScreen extends Screen {
     private void panel(Ui ui) {
         var g = ui.g;
         panelW = panelWidth();
-        panelX = width - panelW - 4;
+        panelX = panelLeft ? 4 : width - panelW - 4;
         panelY = 4;
         panelH = height - BAR_H - 18 - 12 - panelY;
-        g.fill(viewW, 0, width, height, 0xFF101418);
+        g.fill(panelLeft ? 0 : viewW, 0, panelLeft ? width - viewW : width, height, 0xFF101418);
         Draw.round(g, panelX, panelY, panelW, panelH, 4, 0xFF1C2228);
         int x = panelX + 6, y = panelY + 5, w = panelW - 12;
         ReplayAnalysis.RoundSummary r = ReplayAnalysis.round(model, time);
@@ -971,17 +1164,9 @@ public final class Replay3DScreen extends Screen {
      * Our inventory at this moment like the game shows it (hotbar with the slot in hand, main inventory, armor,
      * offhand, counts and durability), plus what was used this round. Observed: it is our own client's inventory.
      */
-    private void inventoryPanel(Ui ui) {
+    private int[] inventoryPanel(Ui ui) {
         var g = ui.g;
         int cell = 18, pw = 9 * cell + 8 + cell + 6, ph = 4 * cell + 4 + 8 + 14 + 22;
-        // Shrink to at most 40% of the view width and 45% of the height so the fight stays visible.
-        invScale = (float) Math.min(1.0, Math.min(viewW * 0.40 / pw, (height - BAR_H - 40) * 0.45 / ph));
-        int bottom = height - BAR_H - 18 - 16;
-        invX = 4;
-        invY = (int) (bottom - ph * invScale);
-        g.pose().pushMatrix();
-        g.pose().translate(invX, invY);
-        g.pose().scale(invScale);
         int px = 0, py = 0;
         Draw.round(g, px, py, pw, ph, 4, 0xE0101418);
         boolean mine = follow == null || follow.equals(model.self());
@@ -991,8 +1176,7 @@ public final class Replay3DScreen extends Screen {
         ui.textRight(Evidence.OBSERVED.label(), px + pw - 5, py + 4, StatsView.evidenceColor(Evidence.OBSERVED));
         if (inv == null) {
             ui.text(Draw.ellipsize(font, t("Не записан (старая запись)", "Not recorded (older recording)", "Nicht aufgenommen (ältere Aufnahme)"), pw - 10), px + 5, py + 20, 0xFF909090);
-            g.pose().popMatrix();
-            return;
+            return new int[]{pw, ph};
         }
         int gx = px + 4, gy = py + 16;
         // Main inventory rows 9-35, then the hotbar below with a gap, like the game.
@@ -1021,9 +1205,7 @@ public final class Replay3DScreen extends Screen {
             ui.text(Draw.ellipsize(font, t("Инвентарь противника не виден: только рука и броня", "Opponent's inventory is not visible: only hands and armor",
                     "Gegner-Inventar nicht sichtbar: nur Hände und Rüstung"), pw - 10), px + 5, hy + cell + 15, 0xFFFFC040);
         }
-        g.pose().popMatrix();
-        if (hoverStack != null) ui.tooltip(hoverStack);
-        hoverStack = null;
+        return new int[]{pw, ph};
     }
 
     private void slot(Ui ui, int x, int y, String s, boolean selectedSlot) {
@@ -1034,9 +1216,7 @@ public final class Replay3DScreen extends Screen {
         if (st.isEmpty()) return;
         g.renderItem(st, x + 1, y + 1);
         g.renderItemDecorations(font, st, x + 1, y + 1);
-        // Hover in screen coordinates: the panel is drawn scaled.
-        double mx = (ui.mx - invX) / invScale, my = (ui.my - invY) / invScale;
-        if (mx >= x && mx < x + 17 && my >= y && my < y + 17) hoverStack = (st.getHoverName().getString() + (st.getCount() > 1 ? " ×" + st.getCount() : "")
+        if (ui.hover(x, y, 17, 17)) ui.tooltip(st.getHoverName().getString() + (st.getCount() > 1 ? " ×" + st.getCount() : "")
                 + (st.isDamaged() ? "  " + Math.round(100.0 * (st.getMaxDamage() - st.getDamageValue()) / st.getMaxDamage()) + "%" : ""));
     }
 
@@ -1049,7 +1229,7 @@ public final class Replay3DScreen extends Screen {
         float swing = (float) Math.sin(Math.min(1, p.swing()) * Math.PI);
         float scale = Math.max(3f, height / 70f);
         ui.g.pose().pushMatrix();
-        ui.g.pose().translate(viewW * 0.72f - swing * 30, height - BAR_H - 30 - 16 * scale + swing * 20);
+        ui.g.pose().translate(viewX + viewW * 0.72f - swing * 30, height - BAR_H - 30 - 16 * scale + swing * 20);
         ui.g.pose().scale(scale);
         ui.g.renderItem(main, 0, 0);
         ui.g.pose().popMatrix();
@@ -1106,15 +1286,13 @@ public final class Replay3DScreen extends Screen {
     }
 
     /** Running combo, big, while it lasts. */
-    private void combo(Ui ui) {
+    private int[] combo(Ui ui) {
         int c = ReplayAnalysis.comboAt(model, time);
-        if (c < 2) return;
-        String s = c + " " + t("комбо", "combo", "Combo");
-        ui.g.pose().pushMatrix();
-        ui.g.pose().translate(viewW / 2f, height * 0.62f);
-        ui.g.pose().scale(1.5f);
-        ui.textCenter(s, 0, 0, c >= 5 ? 0xFFFFD050 : 0xFFFFFFFF);
-        ui.g.pose().popMatrix();
+        int w = font.width("88 " + t("комбо", "combo", "Combo")) + 8;
+        if (c < 2 && !editMode) return new int[]{w, 12};
+        String s = (c < 2 ? 3 : c) + " " + t("комбо", "combo", "Combo");
+        ui.textCenter(s, w / 2, 2, c < 2 ? 0x80FFFFFF : c >= 5 ? 0xFFFFD050 : 0xFFFFFFFF);
+        return new int[]{w, 12};
     }
 
     /** Last 1.5 s of movement of every player, at the feet. */
@@ -1206,7 +1384,7 @@ public final class Replay3DScreen extends Screen {
         org.joml.Vector4f c = proj.transform(new org.joml.Vector4f(v, 1f));
         if (c.w <= 0.05f) return null;
         int sxp = (int) ((c.x / c.w + 1) / 2 * viewW);
-        return sxp < 0 || sxp > viewW ? null : new int[]{sxp, (int) ((1 - c.y / c.w) / 2 * height)};
+        return sxp < 0 || sxp > viewW ? null : new int[]{viewX + sxp, (int) ((1 - c.y / c.w) / 2 * height)};
     }
 
     /** Text in the scene: spacing distance and the reach of fresh hits, placed by projecting into the view. */
@@ -1246,6 +1424,12 @@ public final class Replay3DScreen extends Screen {
                 selectRel(1);
                 off.remove(Layer.INVENTORY);
                 overlayMenu = Boolean.getBoolean("combatdata.replayTestMenu");
+                editMode = Boolean.getBoolean("combatdata.replayTestEdit");
+                if (editMode) {
+                    panelLeft = true;
+                    places.put(Widget.COMBO, new Place(0.62f, 0.25f, 2.2f));
+                    places.put(Widget.PLAYERS, new Place(0.70f, 0.05f, 0.8f));
+                }
             }
             case 2 -> cam = Cam.ORBIT;
             case 3 -> nextCam();
@@ -1263,6 +1447,11 @@ public final class Replay3DScreen extends Screen {
             overlayMenu = false;
             return true;
         }
+        if (editMode && k == GLFW.GLFW_KEY_ESCAPE) {
+            editMode = false;
+            saveLayout();
+            return true;
+        }
         switch (k) {
             case GLFW.GLFW_KEY_SPACE -> togglePlay();
             case GLFW.GLFW_KEY_LEFT -> seek(time - SKIP_MS);
@@ -1278,6 +1467,11 @@ public final class Replay3DScreen extends Screen {
             case GLFW.GLFW_KEY_O -> toggle(Layer.HITBOXES);
             case GLFW.GLFW_KEY_J -> toggle(Layer.RAYS);
             case GLFW.GLFW_KEY_U -> overlayMenu = !overlayMenu;
+            case GLFW.GLFW_KEY_L -> {
+                editMode = !editMode;
+                overlayMenu = false;
+                if (!editMode) saveLayout();
+            }
             case GLFW.GLFW_KEY_H, GLFW.GLFW_KEY_F1 -> hud = !hud;
             case GLFW.GLFW_KEY_TAB -> toggle(Layer.ANALYSIS);
             case GLFW.GLFW_KEY_I -> toggle(Layer.INVENTORY);
@@ -1300,6 +1494,16 @@ public final class Replay3DScreen extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (editMode && event.button() == 0) {
+            for (int i = targets.size() - 1; i >= 0; i--) {
+                Ui.Target tg = targets.get(i);
+                if (tg.contains(event.x(), event.y())) {
+                    tg.action().run();
+                    return true;
+                }
+            }
+            if (grabWidget(event.x(), event.y())) return true;
+        }
         if (event.button() == 0 && (hud || overlayMenu)) {
             for (int i = targets.size() - 1; i >= 0; i--) {
                 Ui.Target tg = targets.get(i);
@@ -1327,6 +1531,10 @@ public final class Replay3DScreen extends Screen {
 
     @Override
     public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
+        if (dragWidget != null) {
+            dragTo(event.x(), event.y());
+            return true;
+        }
         if (scrubbing) {
             scrub(event.x());
             return true;
@@ -1357,6 +1565,10 @@ public final class Replay3DScreen extends Screen {
 
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
+        if (dragWidget != null) {
+            dragWidget = null;
+            saveLayout();
+        }
         scrubbing = false;
         dragging = false;
         return true;
@@ -1364,6 +1576,16 @@ public final class Replay3DScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        if (editMode) {
+            for (Widget w : Widget.values()) {
+                int[] r = rects.get(w);
+                if (r == null || mouseX < r[0] || mouseX >= r[0] + r[2] || mouseY < r[1] || mouseY >= r[1] + r[3]) continue;
+                Place p = place(w);
+                places.put(w, new Place(p.fx(), p.fy(), (float) Mth.clamp(p.scale() * (scrollY > 0 ? 1.1 : 1 / 1.1), 0.4, 3)));
+                saveLayout();
+                return true;
+            }
+        }
         if (on(Layer.ANALYSIS) && hud && mouseX >= panelX && mouseX < panelX + panelW && mouseY >= panelY && mouseY < panelY + panelH) {
             listScroll = Math.max(0, listScroll - (int) Math.signum(scrollY) * 3);
             return true;
