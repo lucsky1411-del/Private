@@ -242,6 +242,9 @@ public final class Cdrec {
                 }
                 m.put("c", c);
             }
+            case InventoryEvent q -> {
+                m.put("k", "V"); m.put("t", q.t()); m.put("sel", q.selected()); m.put("slots", new ArrayList<Object>(q.slots()));
+            }
             case KitEvent kit -> {
                 m.put("k", "K"); m.put("t", kit.t());
                 m.put("inv", new LinkedHashMap<String, Object>(kit.items()));
@@ -292,6 +295,11 @@ public final class Cdrec {
                 yield id == null ? null : new EquipEvent(l(m, "t"), id, Collections.unmodifiableList(items));
             }
             case "T" -> terrain(m);
+            case "V" -> {
+                List<String> sl = new ArrayList<>();
+                if (m.get("slots") instanceof List<?> l) for (Object x : l) sl.add(x == null ? null : x.toString());
+                yield new InventoryEvent(l(m, "t"), i(m, "sel"), Collections.unmodifiableList(sl));
+            }
             case "B" -> {
                 List<BlockChangeEvent.Change> ch = new ArrayList<>();
                 if (m.get("c") instanceof List<?> l) {

@@ -27,6 +27,11 @@ statistics and charts in game. It only observes: nothing is sent over the networ
   (reach, aim offset, type, charge, ping, knockback, evidence). In the scene: hit markers with reach, spacing line
   with distance, movement trails, running combo, water and lava, the held item in first person. Camera paths like a
   video editor: K adds a keyframe, P plays the smooth path, Backspace removes the last key.
+- Hit zones: where each hit landed on the opponent's hitbox (head, body, legs; left, center, right) on the markers,
+  in the event details and as a figure with shares per round.
+- Inventory (I): your whole inventory at every moment of the fight like the game shows it (hotbar with the slot in
+  hand, armor, offhand, counts, durability) and what was used this round. Opponents' inventories are not sent to
+  the client; for them only hands and armor are shown.
 - Replay: actions as tags over the players and marks on the timeline, a "this moment" panel with the evidence of each
   event, 0.1x–4x speed and keys (space, ←/→ 5 s, , . one tick, [ ] speed, N/M round).
 - Optional HUD indicators, each movable and resizable: exact health, reach of the last hit, combo, ping,

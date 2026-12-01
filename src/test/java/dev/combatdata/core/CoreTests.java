@@ -49,6 +49,7 @@ public final class CoreTests {
         modesAndEvidence();
         replay3d();
         replayAnalysis();
+        zonesAndInventory();
         // Check names are ASCII: the Windows console (CP866) garbles Cyrillic.
         System.out.println("CoreTests: " + checks + " checks, " + failures + " failed");
         if (failures > 0) System.exit(1);
@@ -2182,5 +2183,29 @@ public final class CoreTests {
         check("analysis: items sorted", items.size() == 8 && items.get(0).t() == 500 && items.get(items.size() - 1).t() == 3500);
         check("analysis: miss kind", items.get(2).kind() == ReplayAnalysis.Kind.MISS && items.get(4).kind() == ReplayAnalysis.Kind.TAKEN);
         check("analysis: spacing", near(ReplayAnalysis.spacing(m, B, A, 100), 2.4, 1e-9) && A.equals(ReplayAnalysis.nearest(m, B, 100)));
+    }
+
+    static void zonesAndInventory() throws Exception {
+        check("zone: head", BodyZone.of(0.9) == BodyZone.HEAD && BodyZone.of(BodyZone.BODY_TOP) == BodyZone.HEAD);
+        check("zone: body", BodyZone.of(0.6) == BodyZone.BODY && BodyZone.of(BodyZone.LEGS_TOP) == BodyZone.BODY);
+        check("zone: legs", BodyZone.of(0.1) == BodyZone.LEGS && BodyZone.of(Double.NaN) == null);
+        check("zone: miss has none", BodyZone.of(atk(0, A, Outcome.MISS, 3.2, 1f)) == null);
+        String f = InventoryEvent.format("minecraft:netherite_sword", true, 1, 37);
+        InventoryEvent.Stack st = InventoryEvent.parse(f);
+        check("inventory: format roundtrip", st.id().equals("minecraft:netherite_sword") && st.foil() && st.count() == 1 && st.damagePct() == 37);
+        InventoryEvent.Stack pots = InventoryEvent.parse("minecraft:splash_potion*7");
+        check("inventory: plain stack", !pots.foil() && pots.count() == 7 && pots.damagePct() == -1 && InventoryEvent.parse(null) == null);
+        List<String> sl = new ArrayList<>(Collections.nCopies(InventoryEvent.SIZE, (String) null));
+        sl.set(0, f);
+        sl.set(5, "minecraft:totem_of_undying*1");
+        sl.set(InventoryEvent.OFFHAND, "minecraft:totem_of_undying*1");
+        InventoryEvent inv = new InventoryEvent(100, 3, sl);
+        check("inventory: count", inv.count("totem_of_undying") == 2 && inv.count("minecraft:ender_pearl") == 0);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> j = (Map<String, Object>) Json.parse(Json.write(Cdrec.encode(inv)));
+        check("inventory: cdrec", inv.equals(Cdrec.decode(j)));
+        Replay3D m = new Replay3D(new Recording(1, "Me", B, "1.21.11", 0, 1000, List.of(inv,
+                new InventoryEvent(600, 1, sl))));
+        check("inventory: at time", m.inventoryAt(50).t() == 100 && m.inventoryAt(700).selected() == 1 && Replay3D.replayOnly(inv));
     }
 }

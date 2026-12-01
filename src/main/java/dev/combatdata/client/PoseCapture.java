@@ -3,6 +3,7 @@ package dev.combatdata.client;
 import dev.combatdata.CombatDataClient;
 import dev.combatdata.core.BlockChangeEvent;
 import dev.combatdata.core.EquipEvent;
+import dev.combatdata.core.InventoryEvent;
 import dev.combatdata.core.PoseEvent;
 import dev.combatdata.core.TerrainEvent;
 import net.minecraft.client.Minecraft;
@@ -34,6 +35,8 @@ public final class PoseCapture {
 
     private static final Map<UUID, List<String>> EQUIP = new HashMap<>();
     private static long lastT = Long.MIN_VALUE;
+    private static List<String> lastInv;
+    private static int lastSel = -1;
     private static boolean wasFight;
 
     private static BlockState[] box;
@@ -56,6 +59,7 @@ public final class PoseCapture {
             // The buffer was saved or reset: start the equipment and terrain over in the new buffer.
             EQUIP.clear();
             box = null;
+            lastInv = null;
         }
         boolean fight = last <= now && now - last <= FIGHT_MS;
         List<Player> players = new ArrayList<>();
@@ -69,6 +73,8 @@ public final class PoseCapture {
         }
         if (!fight) {
             wasFight = false;
+            // A full snapshot again at the start of the next fight, even if nothing changed in between.
+            lastInv = null;
             return;
         }
         lastT = now;
@@ -78,6 +84,7 @@ public final class PoseCapture {
             equip(now, p);
         }
         Recorder.add(new PoseEvent(now, Recorder.tick(), List.copyOf(poses)));
+        inventory(me, now);
         terrain(mc, now, !wasFight);
         wasFight = true;
     }
@@ -107,6 +114,27 @@ public final class PoseCapture {
         if (items.equals(EQUIP.get(p.getUUID()))) return;
         EQUIP.put(p.getUUID(), items);
         Recorder.add(new EquipEvent(now, p.getUUID(), Collections.unmodifiableList(new ArrayList<>(items))));
+    }
+
+    /** Our full inventory when anything in it (or the slot in hand) changed since the last tick. */
+    private static void inventory(Player me, long now) {
+        var inv = me.getInventory();
+        int n = Math.min(InventoryEvent.SIZE, inv.getContainerSize());
+        List<String> slots = new ArrayList<>(InventoryEvent.SIZE);
+        for (int i = 0; i < InventoryEvent.SIZE; i++) {
+            ItemStack s = i < n ? inv.getItem(i) : ItemStack.EMPTY;
+            if (s.isEmpty()) {
+                slots.add(null);
+                continue;
+            }
+            int dmg = s.isDamageableItem() && s.getMaxDamage() > 0 ? (int) Math.round(100.0 * s.getDamageValue() / s.getMaxDamage()) : -1;
+            slots.add(InventoryEvent.format(Weapons.id(s), s.hasFoil(), s.getCount(), dmg));
+        }
+        int sel = inv.getSelectedSlot();
+        if (slots.equals(lastInv) && sel == lastSel) return;
+        lastInv = slots;
+        lastSel = sel;
+        Recorder.add(new InventoryEvent(now, sel, Collections.unmodifiableList(slots)));
     }
 
     private static String id(ItemStack s) {
@@ -181,6 +209,7 @@ public final class PoseCapture {
         EQUIP.clear();
         box = null;
         boxLevel = null;
+        lastInv = null;
         wasFight = false;
     }
 }

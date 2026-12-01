@@ -23,7 +23,12 @@ public final class ReplayAnalysis {
 
     public record RoundSummary(int index, int count, long from, long to, int hits, int attacks, int taken,
                                int maxCombo, double reachMean, int crits, int totemsYou, int totemsThem,
-                               int pearlsYou, int pearlsThem, int potsYou, int potsThem, String result) {
+                               int pearlsYou, int pearlsThem, int potsYou, int potsThem, String result,
+                               int head, int body, int legs, List<double[]> hitPoints) {
+        public int zoned() {
+            return head + body + legs;
+        }
+
         public double accuracyPct() {
             return attacks == 0 ? Double.NaN : 100.0 * hits / attacks;
         }
@@ -43,6 +48,8 @@ public final class ReplayAnalysis {
             };
             List<String> d = new ArrayList<>();
             if (Double.isFinite(a.reach())) d.add(t("Дистанция: ", "Reach: ", "Reichweite: ") + f2(a.reach()) + t(" бл. (рассчитано)", " bl. (calculated)", " Bl. (berechnet)"));
+            String zone = BodyZone.describe(a);
+            if (zone != null) d.add(t("Зона: ", "Zone: ", "Zone: ") + zone + t(" (рассчитано по хитбоксу)", " (calculated from the hitbox)", " (aus der Hitbox berechnet)"));
             if (Double.isFinite(a.aimTotalDeg())) d.add(t("Прицел мимо центра: ", "Aim off center: ", "Zielabweichung: ") + f1(a.aimTotalDeg()) + "°"
                     + (Double.isFinite(a.aimYawDeg()) ? " (" + t("гор. ", "hor. ", "hor. ") + signed1(a.aimYawDeg()) + "°)" : ""));
             d.add(t("Тип: ", "Type: ", "Art: ") + a.type().name().toLowerCase() + (a.flags() != null && a.flags().sprinting() ? ", sprint" : "")
@@ -52,7 +59,9 @@ public final class ReplayAnalysis {
             if (a.outcome() == Outcome.MISS && Double.isNaN(a.rayDist())) d.add(t("Луч прицела мимо хитбокса", "Crosshair ray missed the hitbox", "Fadenkreuz-Strahl verfehlte die Hitbox"));
             else if (a.outOfRangeMiss(a.rangeOr(AttackEvent.DEFAULT_RANGE))) d.add(t("Луч попал, но дальше дальности", "Ray hit, but beyond range", "Strahl traf, aber außer Reichweite"));
             Evidence ev = k == Kind.UNCONFIRMED ? Evidence.ESTIMATED : Evidence.CALCULATED;
-            out.add(new Item(a.t(), k, what + (Double.isFinite(a.reach()) ? " · " + f2(a.reach()) : "") + (a.type() == HitType.CRIT ? " · crit" : ""), d, ev));
+            BodyZone bz = BodyZone.of(a);
+            out.add(new Item(a.t(), k, what + (Double.isFinite(a.reach()) ? " · " + f2(a.reach()) : "") + (a.type() == HitType.CRIT ? " · crit" : "")
+                    + (k == Kind.HIT && bz != null ? " · " + bz.label() : ""), d, ev));
         }
         for (IncomingHitEvent h : m.incoming()) {
             List<String> d = new ArrayList<>();
@@ -93,7 +102,8 @@ public final class ReplayAnalysis {
         int index = 0;
         for (ModeStats.Round r : m.rounds()) if (r.to() < t) index++;
         int count = m.rounds().size() + (m.rounds().isEmpty() || m.rounds().get(m.rounds().size() - 1).to() < m.end() ? 1 : 0);
-        int hits = 0, attacks = 0, taken = 0, crits = 0, maxCombo = 0, combo = 0;
+        int hits = 0, attacks = 0, taken = 0, crits = 0, maxCombo = 0, combo = 0, head = 0, body = 0, legs = 0;
+        List<double[]> points = new ArrayList<>();
         double reachSum = 0;
         int reachN = 0;
         List<Event> ev = new ArrayList<>();
@@ -108,6 +118,15 @@ public final class ReplayAnalysis {
                 if (a.outcome() != Outcome.HIT_CONFIRMED) continue;
                 hits++;
                 if (a.type() == HitType.CRIT) crits++;
+                BodyZone z = BodyZone.of(a);
+                if (z != null) {
+                    switch (z) {
+                        case HEAD -> head++;
+                        case BODY -> body++;
+                        case LEGS -> legs++;
+                    }
+                    points.add(new double[]{Double.isFinite(a.hitU()) ? a.hitU() : 0, a.hitV()});
+                }
                 if (Double.isFinite(a.reach())) { reachSum += a.reach(); reachN++; }
                 combo = a.t() - lastHit <= COMBO_GAP_MS ? combo + 1 : 1;
                 lastHit = a.t();
@@ -133,7 +152,7 @@ public final class ReplayAnalysis {
             if (r.to() == b[1]) result = (r.won() ? t("победа: ", "won: ", "gewonnen: ") : t("поражение: ", "lost: ", "verloren: ")) + r.endedBy();
         }
         return new RoundSummary(index + 1, count, b[0], b[1], hits, attacks, taken, maxCombo,
-                reachN == 0 ? Double.NaN : reachSum / reachN, crits, ty, tt, py, pt, poy, pot, result);
+                reachN == 0 ? Double.NaN : reachSum / reachN, crits, ty, tt, py, pt, poy, pot, result, head, body, legs, points);
     }
 
     /** Your running combo at t: confirmed hits in a row this round without taking one, no pause over COMBO_GAP_MS. */

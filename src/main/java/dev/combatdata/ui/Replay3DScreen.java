@@ -78,7 +78,10 @@ public final class Replay3DScreen extends Screen {
     // Analysis: event list with details, trails, spacing, hit markers; camera keyframes like a video editor.
     private final List<ReplayAnalysis.Item> items;
     private final CameraPath path = new CameraPath();
-    private boolean analysis = true, trails = true, spacing = true, pathPlaying;
+    private boolean analysis = true, trails = true, spacing = true, pathPlaying, inventory;
+    private float invScale = 1;
+    private int invX, invY;
+    private String hoverStack;
     private int selected = -1, listScroll;
     private int panelX, panelY, panelW, panelH;
     private List<Replay3DState.Quad> fluidQuads = List.of();
@@ -457,6 +460,7 @@ public final class Replay3DScreen extends Screen {
         Draw.round(g, 4, 4, tw, 14, 3, 0xB0000000);
         ui.text(title, 9, 7, 0xFFFFFFFF);
         players(ui, 4, 22);
+        if (inventory) inventoryPanel(ui);
         combo(ui);
         if (analysis) panel(ui);
         else moment(ui);
@@ -493,6 +497,8 @@ public final class Replay3DScreen extends Screen {
         x = place(ui, x, y, right, t("Игрок ›", "Player ›", "Spieler ›"), Ui.Kind.GHOST, this::nextPlayer);
         x = place(ui, x, y, right, t("Анализ", "Analysis", "Analyse") + (analysis ? " ✔" : ""), analysis ? Ui.Kind.PRIMARY : Ui.Kind.SECONDARY,
                 () -> analysis = !analysis);
+        x = place(ui, x, y, right, t("Инвентарь", "Inventory", "Inventar") + (inventory ? " ✔" : ""), inventory ? Ui.Kind.PRIMARY : Ui.Kind.SECONDARY,
+                () -> inventory = !inventory);
         x = place(ui, x, y, right, "+ Key", Ui.Kind.GHOST, this::addKey);
         if (path.usable()) x = place(ui, x, y, right, pathPlaying ? t("Путь ■", "Path ■", "Fahrt ■") : t("Путь ▶", "Path ▶", "Fahrt ▶"),
                 Ui.Kind.SECONDARY, this::togglePath);
@@ -503,9 +509,9 @@ public final class Replay3DScreen extends Screen {
             ui.chip(x, y + 2, font.width(ar) + 12, ar, aimRays, () -> aimRays = !aimRays);
         }
         timeline(ui, 6, height - BAR_H + 2, width - 12);
-        String keys = t("пробел ▶ · ←/→ 5 с · ,/. тик · [ ] скорость · N/M раунд · C камера · V игрок · Tab анализ · ↑/↓ события · T следы · G дистанция · K ключ, P путь · O/J/H",
-                "space ▶ · ←/→ 5 s · ,/. tick · [ ] speed · N/M round · C camera · V player · Tab analysis · ↑/↓ events · T trails · G spacing · K key, P path · O/J/H",
-                "Leertaste ▶ · ←/→ 5 s · ,/. Tick · [ ] Tempo · N/M Runde · C Kamera · V Spieler · Tab Analyse · ↑/↓ Ereignisse · T Spuren · G Abstand · K Key, P Fahrt · O/J/H");
+        String keys = t("пробел ▶ · ←/→ 5 с · ,/. тик · [ ] скорость · N/M раунд · C камера · V игрок · Tab анализ · I инвентарь · ↑/↓ события · T следы · G дистанция · K ключ, P путь · O/J/H",
+                "space ▶ · ←/→ 5 s · ,/. tick · [ ] speed · N/M round · C camera · V player · Tab analysis · I inventory · ↑/↓ events · T trails · G spacing · K key, P path · O/J/H",
+                "Leertaste ▶ · ←/→ 5 s · ,/. Tick · [ ] Tempo · N/M Runde · C Kamera · V Spieler · Tab Analyse · I Inventar · ↑/↓ Ereignisse · T Spuren · G Abstand · K Key, P Fahrt · O/J/H");
         ui.text(Draw.ellipsize(font, keys, width - 12), 6, y - 14, 0xD0FFFFFF);
     }
 
@@ -783,6 +789,7 @@ public final class Replay3DScreen extends Screen {
             y = kv(ui, x, y, w, t("Тотемы / жемчуг / зелья (вы|они)", "Totems / pearls / pots (you|them)", "Totems / Perlen / Tränke (du|Gegner)"),
                     r.totemsYou() + "|" + r.totemsThem() + "  " + r.pearlsYou() + "|" + r.pearlsThem() + "  " + r.potsYou() + "|" + r.potsThem(), 0xFF55FF55);
         }
+        if (r.zoned() > 0) y = zones(ui, x, y + 3, w, r);
         y += 4;
         g.fill(x, y, x + w, y + 1, 0x50FFFFFF);
         y += 4;
@@ -818,6 +825,98 @@ public final class Replay3DScreen extends Screen {
         }
     }
 
+    private ItemStack stack(String slot) {
+        if (slot == null) return ItemStack.EMPTY;
+        return itemCache.computeIfAbsent("inv:" + slot, k -> {
+            InventoryEvent.Stack st = InventoryEvent.parse(slot);
+            if (st == null) return ItemStack.EMPTY;
+            Identifier rid = Identifier.tryParse(st.id());
+            Item it = rid == null ? null : BuiltInRegistries.ITEM.getValue(rid);
+            if (it == null) return ItemStack.EMPTY;
+            ItemStack s = new ItemStack(it, Math.max(1, st.count()));
+            if (st.foil()) s.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+            if (st.damagePct() > 0 && s.getMaxDamage() > 0) s.setDamageValue(s.getMaxDamage() * st.damagePct() / 100);
+            return s;
+        });
+    }
+
+    /** Key items that change in a fight: count now and the change since the round started. */
+    private static final String[][] KEY_ITEMS = {{"totem_of_undying", "Totem"}, {"splash_potion", "Pot"}, {"ender_pearl", "Pearl"},
+            {"golden_apple", "Gap"}, {"end_crystal", "Crystal"}, {"obsidian", "Obsi"}, {"wind_charge", "Wind"}, {"arrow", "Arrow"}};
+
+    /**
+     * Our inventory at this moment like the game shows it (hotbar with the slot in hand, main inventory, armor,
+     * offhand, counts and durability), plus what was used this round. Observed: it is our own client's inventory.
+     */
+    private void inventoryPanel(Ui ui) {
+        var g = ui.g;
+        int cell = 18, pw = 9 * cell + 8 + cell + 6, ph = 4 * cell + 4 + 8 + 14 + 22;
+        // Shrink to at most 40% of the view width and 45% of the height so the fight stays visible.
+        invScale = (float) Math.min(1.0, Math.min(viewW * 0.40 / pw, (height - BAR_H - 40) * 0.45 / ph));
+        int bottom = height - BAR_H - 18 - 16;
+        invX = 4;
+        invY = (int) (bottom - ph * invScale);
+        g.pose().pushMatrix();
+        g.pose().translate(invX, invY);
+        g.pose().scale(invScale);
+        int px = 0, py = 0;
+        Draw.round(g, px, py, pw, ph, 4, 0xE0101418);
+        boolean mine = follow == null || follow.equals(model.self());
+        InventoryEvent inv = model.inventoryAt(time);
+        String title = t("Инвентарь", "Inventory", "Inventar") + (mine ? "" : " · " + model.name(model.self()));
+        ui.text(title, px + 5, py + 4, 0xFFFFFFFF);
+        ui.textRight(Evidence.OBSERVED.label(), px + pw - 5, py + 4, StatsView.evidenceColor(Evidence.OBSERVED));
+        if (inv == null) {
+            ui.text(Draw.ellipsize(font, t("Не записан (старая запись)", "Not recorded (older recording)", "Nicht aufgenommen (ältere Aufnahme)"), pw - 10), px + 5, py + 20, 0xFF909090);
+            g.pose().popMatrix();
+            return;
+        }
+        int gx = px + 4, gy = py + 16;
+        // Main inventory rows 9-35, then the hotbar below with a gap, like the game.
+        for (int row = 0; row < 3; row++) {
+            for (int col = 0; col < 9; col++) slot(ui, gx + col * cell, gy + row * cell, inv.slot(9 + row * 9 + col), false);
+        }
+        int hy = gy + 3 * cell + 4;
+        for (int col = 0; col < 9; col++) slot(ui, gx + col * cell, hy, inv.slot(col), col == inv.selected());
+        int ax = gx + 9 * cell + 6;
+        int[] armor = {InventoryEvent.HEAD, InventoryEvent.CHEST, InventoryEvent.LEGS, InventoryEvent.FEET};
+        for (int i = 0; i < 4; i++) slot(ui, ax, gy + i * cell, inv.slot(armor[i]), false);
+        slot(ui, ax, hy, inv.slot(InventoryEvent.OFFHAND), false);
+        // Used this round.
+        InventoryEvent start = model.inventoryAt(ReplayAnalysis.roundBounds(model, time)[0]);
+        StringBuilder sb = new StringBuilder();
+        for (String[] k : KEY_ITEMS) {
+            int now = inv.count(k[0]), before = start == null ? now : start.count(k[0]);
+            if (now == 0 && before == 0) continue;
+            if (sb.length() > 0) sb.append("  ");
+            sb.append(k[1]).append(' ').append(now);
+            if (now != before) sb.append(" (").append(now > before ? "+" : "").append(now - before).append(')');
+        }
+        String used = sb.length() == 0 ? t("Без изменений в этом раунде", "No change this round", "Keine Änderung in dieser Runde") : sb.toString();
+        ui.text(Draw.ellipsize(font, used, pw - 10), px + 5, hy + cell + 4, 0xFFDDDDDD);
+        if (!mine) {
+            ui.text(Draw.ellipsize(font, t("Инвентарь противника не виден: только рука и броня", "Opponent's inventory is not visible: only hands and armor",
+                    "Gegner-Inventar nicht sichtbar: nur Hände und Rüstung"), pw - 10), px + 5, hy + cell + 15, 0xFFFFC040);
+        }
+        g.pose().popMatrix();
+        if (hoverStack != null) ui.tooltip(hoverStack);
+        hoverStack = null;
+    }
+
+    private void slot(Ui ui, int x, int y, String s, boolean selectedSlot) {
+        var g = ui.g;
+        g.fill(x, y, x + 17, y + 17, selectedSlot ? 0xFFFFFFFF : 0xFF8B8B8B);
+        g.fill(x + 1, y + 1, x + 16, y + 16, 0xFF373737);
+        ItemStack st = stack(s);
+        if (st.isEmpty()) return;
+        g.renderItem(st, x + 1, y + 1);
+        g.renderItemDecorations(font, st, x + 1, y + 1);
+        // Hover in screen coordinates: the panel is drawn scaled.
+        double mx = (ui.mx - invX) / invScale, my = (ui.my - invY) / invScale;
+        if (mx >= x && mx < x + 17 && my >= y && my < y + 17) hoverStack = (st.getHoverName().getString() + (st.getCount() > 1 ? " ×" + st.getCount() : "")
+                + (st.isDamaged() ? "  " + Math.round(100.0 * (st.getMaxDamage() - st.getDamageValue()) / st.getMaxDamage()) + "%" : ""));
+    }
+
     /** First person: the followed player's held item at the bottom right, bobbing with the swing. */
     private void heldItem(Ui ui) {
         PoseEvent.Pose p = follow == null ? null : model.poseAt(follow, time);
@@ -836,6 +935,44 @@ public final class Replay3DScreen extends Screen {
     private static String shortTime(long ms) {
         long s = ms / 1000;
         return String.format(java.util.Locale.ROOT, "%d:%02d.%d", s / 60, s % 60, (ms % 1000) / 100);
+    }
+
+    /**
+     * Where your hits landed this round: a hitbox figure (head, body, legs shaded by share) with every hit as a dot
+     * as you saw it, and the shares next to it. Calculated from the hit point on the hitbox.
+     */
+    private int zones(Ui ui, int x, int y, int w, ReplayAnalysis.RoundSummary r) {
+        var g = ui.g;
+        int fh = 54, fw = 22, fx = x + 4, fy = y;
+        int headH = (int) Math.round(fh * (1 - BodyZone.BODY_TOP)), legsH = (int) Math.round(fh * BodyZone.LEGS_TOP);
+        int bodyH = fh - headH - legsH;
+        int n = Math.max(1, r.zoned());
+        int[] counts = {r.head(), r.body(), r.legs()};
+        int[] ys = {fy, fy + headH, fy + headH + bodyH}, hs = {headH, bodyH, legsH};
+        for (int i = 0; i < 3; i++) {
+            int a = 0x30 + (int) (0xA0 * counts[i] / (double) n);
+            g.fill(fx, ys[i], fx + fw, ys[i] + hs[i], (a << 24) | 0x55FF55);
+            g.fill(fx, ys[i], fx + fw, ys[i] + 1, 0x80FFFFFF);
+        }
+        g.fill(fx, fy + fh - 1, fx + fw, fy + fh, 0x80FFFFFF);
+        g.fill(fx, fy, fx + 1, fy + fh, 0x80FFFFFF);
+        g.fill(fx + fw - 1, fy, fx + fw, fy + fh, 0x80FFFFFF);
+        for (double[] p : r.hitPoints()) {
+            int px = fx + (int) Math.round((p[0] + 1) / 2 * (fw - 3)) + 1, py = fy + (int) Math.round((1 - p[1]) * (fh - 3)) + 1;
+            g.fill(px - 1, py - 1, px + 1, py + 1, 0xFFFFFFFF);
+        }
+        int tx = fx + fw + 8;
+        ui.text(t("Куда попадали", "Where hits landed", "Wo Treffer landeten"), tx, fy, 0xFFFFFFFF);
+        String[] names = {BodyZone.HEAD.label(), BodyZone.BODY.label(), BodyZone.LEGS.label()};
+        for (int i = 0; i < 3; i++) {
+            int ly = fy + 12 + i * 11;
+            ui.text(names[i], tx, ly, 0xFFB0B0B0);
+            ui.textRight(counts[i] + "  (" + Math.round(100.0 * counts[i] / n) + "%)", x + w, ly, StatsView.evidenceColor(Evidence.CALCULATED));
+        }
+        if (ui.hover(fx, fy, w, fh)) ui.tooltip(t("Точка попадания на хитбоксе противника, как вы её видели: голова выше 1,5 бл., ноги ниже 0,75 бл. Рассчитано (хитбокс — коробка, а не модель).",
+                "Hit point on the opponent's hitbox as you saw it: head above 1.5 bl., legs below 0.75 bl. Calculated (the hitbox is a box, not the model).",
+                "Trefferpunkt auf der Hitbox des Gegners aus deiner Sicht: Kopf über 1,5 Bl., Beine unter 0,75 Bl. Berechnet (die Hitbox ist ein Quader, nicht das Modell)."));
+        return fy + fh + 2;
     }
 
     private int kv(Ui ui, int x, int y, int w, String label, String value, int color) {
@@ -887,21 +1024,25 @@ public final class Replay3DScreen extends Screen {
         UUID me = model.self();
         for (AttackEvent a : model.attacks()) {
             if (a.t() > time || time - a.t() > MARK_MS || a.outcome() != Outcome.HIT_CONFIRMED) continue;
-            marker(out, a.target(), me, a.t(), a.type() == HitType.CRIT ? 0xFFFFD050 : 0xFF55FF55);
+            marker(out, a.target(), me, a.t(), a.type() == HitType.CRIT ? 0xFFFFD050 : 0xFF55FF55, a.hitU(), a.hitV());
         }
         for (IncomingHitEvent h : model.incoming()) {
             if (h.t() > time || time - h.t() > MARK_MS || h.attacker() == null) continue;
-            marker(out, me, h.attacker(), h.t(), 0xFFFF5555);
+            marker(out, me, h.attacker(), h.t(), 0xFFFF5555, Double.NaN, Double.NaN);
         }
     }
 
-    private void marker(List<Replay3DState.Quad> out, UUID target, UUID from, long at, int color) {
+    /** hitU/hitV: where on the hitbox (see BodyZone); unknown values put the marker at chest height in the middle. */
+    private void marker(List<Replay3DState.Quad> out, UUID target, UUID from, long at, int color, double hitU, double hitV) {
         PoseEvent.Pose p = target == null ? null : model.poseAt(target, time), f = from == null ? null : model.poseAt(from, time);
         if (p == null) return;
         double dx = f == null ? 0 : f.x() - p.x(), dz = f == null ? 1 : f.z() - p.z(), len = Math.max(1e-6, Math.hypot(dx, dz));
         dx /= len;
         dz /= len;
-        double cx = p.x() + dx * 0.31, cz = p.z() + dz * 0.31, cy = p.y() + 1.2, r = 0.22;
+        double h = p.has(PoseEvent.SNEAK) ? 1.5 : 1.8, r = 0.12;
+        double u = Double.isFinite(hitU) ? hitU : 0, v = Double.isFinite(hitV) ? hitV : 0.67;
+        // From the attacker's view +U is to the right: perpendicular to the line from attacker to target.
+        double cx = p.x() + dx * 0.31 + dz * u * 0.3, cz = p.z() + dz * 0.31 - dx * u * 0.3, cy = p.y() + v * h;
         double px = -dz * r, pz = dx * r;
         int alpha = (int) (0xC0 * (1 - (time - at) / (double) MARK_MS));
         int c = (alpha << 24) | (color & 0xFFFFFF);
@@ -961,7 +1102,9 @@ public final class Replay3DScreen extends Screen {
             PoseEvent.Pose p = model.poseAt(a.target(), time);
             if (p == null) continue;
             int[] s = project(p.x(), p.y() + 2.3, p.z());
-            if (s != null) tag(ui, Fmt.num(a.reach(), 2) + (a.type() == HitType.CRIT ? " crit" : ""), s[0], s[1], a.type() == HitType.CRIT ? 0xFFFFD050 : 0xFF55FF55);
+            BodyZone z = BodyZone.of(a);
+            if (s != null) tag(ui, Fmt.num(a.reach(), 2) + (a.type() == HitType.CRIT ? " crit" : "") + (z != null ? " · " + z.label() : ""),
+                    s[0], s[1], a.type() == HitType.CRIT ? 0xFFFFD050 : 0xFF55FF55);
         }
     }
 
@@ -977,6 +1120,7 @@ public final class Replay3DScreen extends Screen {
             case 1 -> {
                 cam = Cam.FIRST;
                 selectRel(1);
+                inventory = true;
             }
             case 2 -> cam = Cam.ORBIT;
             case 3 -> nextCam();
@@ -1006,6 +1150,7 @@ public final class Replay3DScreen extends Screen {
             case GLFW.GLFW_KEY_J -> aimRays = !aimRays;
             case GLFW.GLFW_KEY_H, GLFW.GLFW_KEY_F1 -> hud = !hud;
             case GLFW.GLFW_KEY_TAB -> analysis = !analysis;
+            case GLFW.GLFW_KEY_I -> inventory = !inventory;
             case GLFW.GLFW_KEY_T -> trails = !trails;
             case GLFW.GLFW_KEY_G -> spacing = !spacing;
             case GLFW.GLFW_KEY_K -> addKey();

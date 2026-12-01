@@ -12,7 +12,8 @@ public final class Replay3D {
     public static final long MAX_GAP_MS = 1000;
 
     public static boolean replayOnly(Event e) {
-        return e instanceof PoseEvent || e instanceof EquipEvent || e instanceof TerrainEvent || e instanceof BlockChangeEvent;
+        return e instanceof PoseEvent || e instanceof EquipEvent || e instanceof TerrainEvent || e instanceof BlockChangeEvent
+                || e instanceof InventoryEvent;
     }
 
     private final List<PoseEvent> frames = new ArrayList<>();
@@ -21,6 +22,7 @@ public final class Replay3D {
     private final List<TerrainEvent> terrains = new ArrayList<>();
     private final List<BlockChangeEvent> changes = new ArrayList<>();
     private final List<ActionEvent> actions = new ArrayList<>();
+    private final List<InventoryEvent> inventories = new ArrayList<>();
     private final List<AttackEvent> attacks = new ArrayList<>();
     private final List<IncomingHitEvent> incoming = new ArrayList<>();
     private final List<ModeStats.Round> rounds;
@@ -42,6 +44,7 @@ public final class Replay3D {
                 case TerrainEvent q -> terrains.add(q);
                 case BlockChangeEvent q -> changes.add(q);
                 case ActionEvent a -> actions.add(a);
+                case InventoryEvent q -> inventories.add(q);
                 case AttackEvent a -> attacks.add(a);
                 case IncomingHitEvent h -> incoming.add(h);
                 default -> {
@@ -55,6 +58,7 @@ public final class Replay3D {
         terrains.sort(byT);
         changes.sort(byT);
         actions.sort(byT);
+        inventories.sort(byT);
         attacks.sort(byT);
         incoming.sort(byT);
         frameT = new long[frames.size()];
@@ -201,6 +205,17 @@ public final class Replay3D {
             best = e;
         }
         return best.items();
+    }
+
+    /** Our inventory at t (the last snapshot at or before t, else the first); null when none was recorded. */
+    public InventoryEvent inventoryAt(long t) {
+        if (inventories.isEmpty()) return null;
+        InventoryEvent best = inventories.get(0);
+        for (InventoryEvent e : inventories) {
+            if (e.t() > t) break;
+            best = e;
+        }
+        return best;
     }
 
     // ---- blocks ----
