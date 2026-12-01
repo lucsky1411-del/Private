@@ -33,6 +33,7 @@ import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.*;
+import java.util.EnumSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -63,10 +64,64 @@ public final class Replay3DScreen extends Screen {
     private List<Replay3DState.BlockDraw> blockDraws = List.of();
 
     private long time;
-    private boolean playing, scrubbing, dragging, hud = true, hitboxes = true, aimRays = true;
+    private boolean playing, scrubbing, dragging, hud = true, overlayMenu;
     private int speed = 3;
     private long lastNs;
     private Cam cam = Cam.THIRD;
+
+    /** Every element of the overlay; each can be switched off in the overlay menu (U), remembered in the settings. */
+    enum Layer {
+        ANALYSIS("Панель анализа", "Analysis panel", "Analyse-Panel", "Tab"),
+        SUMMARY("Сводка раунда", "Round summary", "Runden-Auswertung", null),
+        ZONES("Зоны попаданий", "Hit zones", "Trefferzonen", null),
+        EVENTS("Список событий", "Event list", "Ereignisliste", null),
+        MOMENT("Текущий момент (без панели)", "This moment (without panel)", "Aktueller Moment (ohne Panel)", null),
+        PLAYERS("Игроки и здоровье", "Players and health", "Spieler und Leben", null),
+        ITEMS("Предметы в руках", "Held items", "Items in der Hand", null),
+        INVENTORY("Инвентарь", "Inventory", "Inventar", "I"),
+        COMBO("Счётчик комбо", "Combo counter", "Combo-Zähler", null),
+        NAMES("Имена над игроками", "Name tags", "Namensschilder", null),
+        HITBOXES("Хитбоксы", "Hitboxes", "Hitboxen", "O"),
+        RAYS("Направление взгляда", "Look direction", "Blickrichtung", "J"),
+        ATTACK_RAYS("Линии ударов", "Hit lines", "Trefferlinien", null),
+        MARKERS("Метки попаданий", "Hit markers", "Treffermarker", null),
+        LABELS("Подписи попаданий", "Hit labels", "Treffer-Beschriftung", null),
+        SPACING("Линия дистанции", "Spacing line", "Abstandslinie", "G"),
+        TRAILS("Следы движения", "Movement trails", "Bewegungsspuren", "T"),
+        HELD("Предмет в руке (от 1-го лица)", "Held item (first person)", "Item in der Hand (Ego-Sicht)", null),
+        KEYS("Подсказка клавиш", "Key help", "Tastenhilfe", null);
+
+        final String ru, en, de, key;
+
+        Layer(String ru, String en, String de, String key) {
+            this.ru = ru;
+            this.en = en;
+            this.de = de;
+            this.key = key;
+        }
+
+        String label() {
+            return t(ru, en, de);
+        }
+    }
+
+    private final EnumSet<Layer> off = EnumSet.noneOf(Layer.class);
+
+    private boolean on(Layer l) {
+        return !off.contains(l);
+    }
+
+    private void toggle(Layer l) {
+        if (!off.remove(l)) off.add(l);
+        save();
+    }
+
+    private void save() {
+        var st = dev.combatdata.CombatDataClient.settings();
+        st.replayHidden = new ArrayList<>();
+        for (Layer l : off) st.replayHidden.add(l.name());
+        dev.combatdata.CombatDataClient.saveSettings();
+    }
     private UUID follow;
     private double freeX, freeY, freeZ;
     private float freeYaw, freePitch = 20, orbitYaw = 30, orbitPitch = 35, thirdYaw, thirdPitch = 15, fov = 70;
@@ -78,7 +133,7 @@ public final class Replay3DScreen extends Screen {
     // Analysis: event list with details, trails, spacing, hit markers; camera keyframes like a video editor.
     private final List<ReplayAnalysis.Item> items;
     private final CameraPath path = new CameraPath();
-    private boolean analysis = true, trails = true, spacing = true, pathPlaying, inventory;
+    private boolean pathPlaying;
     private float invScale = 1;
     private int invX, invY;
     private String hoverStack;
@@ -101,6 +156,12 @@ public final class Replay3DScreen extends Screen {
         this.model = new Replay3D(rec);
         follow = model.self();
         items = ReplayAnalysis.items(model);
+        for (String n : dev.combatdata.CombatDataClient.settings().replayHidden) {
+            try {
+                off.add(Layer.valueOf(n));
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
         // The player's own settings: field of view; textures come from the active resource packs anyway.
         var opts = Minecraft.getInstance().options;
         fov = opts.fov().get();
@@ -179,25 +240,26 @@ public final class Replay3DScreen extends Screen {
             if (!hidden) {
                 AvatarRenderState a = avatar(id, p);
                 // The followed player's health is in the list on the left; its tag would sit right in front of the camera.
-                if ((cam == Cam.THIRD && id.equals(follow)) || cam == Cam.FIRST) a.nameTag = null;
+                if ((cam == Cam.THIRD && id.equals(follow)) || cam == Cam.FIRST || !on(Layer.NAMES)) a.nameTag = null;
                 avatars.add(a);
             }
-            if (hitboxes && !hidden) hitbox(lines, p, id.equals(model.self()) ? 0xFF55FF55 : id.equals(follow) ? 0xFFFFD050 : 0xFFFF5555);
-            if (aimRays && !hidden) look(lines, p);
+            if (on(Layer.HITBOXES) && !hidden) hitbox(lines, p, id.equals(model.self()) ? 0xFF55FF55 : id.equals(follow) ? 0xFFFFD050 : 0xFFFF5555);
+            if (on(Layer.RAYS) && !hidden) look(lines, p);
         }
-        attackRays(lines);
-        if (trails) trails(lines);
+        if (on(Layer.ATTACK_RAYS)) attackRays(lines);
+        if (on(Layer.TRAILS)) trails(lines);
         UUID other = follow == null ? null : ReplayAnalysis.nearest(model, follow, time);
-        if (spacing && other != null) spacingLine(lines, follow, other);
+        if (on(Layer.SPACING) && other != null) spacingLine(lines, follow, other);
         List<Replay3DState.BlockDraw> bd = blocks();
         List<Replay3DState.Quad> quads = new ArrayList<>(fluidQuads);
-        hitMarkers(quads);
-        viewW = analysis && hud ? width - panelWidth() - 8 : width;
+        if (on(Layer.MARKERS)) hitMarkers(quads);
+        viewW = on(Layer.ANALYSIS) && hud ? width - panelWidth() - 8 : width;
         g.guiRenderState.submitPicturesInPictureState(new Replay3DState(0, 0, viewW, height, null,
                 new Replay3DState.Scene(camPos[0], camPos[1], camPos[2], camRot[0], camRot[1], fov, avatars, bd, lines, quads)));
         labels(ui, other);
-        if (cam == Cam.FIRST && pk == null) heldItem(ui);
+        if (cam == Cam.FIRST && pk == null && on(Layer.HELD)) heldItem(ui);
         if (hud) hud(ui);
+        if (overlayMenu) overlayMenu(ui);
         else ui.text(t("H — показать интерфейс", "H — show interface", "H — Oberfläche zeigen"), 6, 6, 0xC0FFFFFF);
         ui.drawTip(width, height);
     }
@@ -459,11 +521,11 @@ public final class Replay3DScreen extends Screen {
         int tw = font.width(title) + 10;
         Draw.round(g, 4, 4, tw, 14, 3, 0xB0000000);
         ui.text(title, 9, 7, 0xFFFFFFFF);
-        players(ui, 4, 22);
-        if (inventory) inventoryPanel(ui);
-        combo(ui);
-        if (analysis) panel(ui);
-        else moment(ui);
+        if (on(Layer.PLAYERS)) players(ui, 4, 22);
+        if (on(Layer.INVENTORY)) inventoryPanel(ui);
+        if (on(Layer.COMBO)) combo(ui);
+        if (on(Layer.ANALYSIS)) panel(ui);
+        else if (on(Layer.MOMENT)) moment(ui);
         if (pathPlaying) {
             String n = t("Камерный путь", "Camera path", "Kamerafahrt") + " · " + path.keys().size() + t(" ключей", " keys", " Keys");
             ui.textCenter(n, viewW / 2, 22, 0xFFFFD050);
@@ -495,24 +557,25 @@ public final class Replay3DScreen extends Screen {
         x = place(ui, x, y, right, spd, Ui.Kind.SECONDARY, () -> speed = (speed + 1) % SPEEDS.length);
         x = place(ui, x, y, right, t("Камера: ", "Camera: ", "Kamera: ") + camName(), Ui.Kind.SECONDARY, this::nextCam);
         x = place(ui, x, y, right, t("Игрок ›", "Player ›", "Spieler ›"), Ui.Kind.GHOST, this::nextPlayer);
-        x = place(ui, x, y, right, t("Анализ", "Analysis", "Analyse") + (analysis ? " ✔" : ""), analysis ? Ui.Kind.PRIMARY : Ui.Kind.SECONDARY,
-                () -> analysis = !analysis);
-        x = place(ui, x, y, right, t("Инвентарь", "Inventory", "Inventar") + (inventory ? " ✔" : ""), inventory ? Ui.Kind.PRIMARY : Ui.Kind.SECONDARY,
-                () -> inventory = !inventory);
+        x = place(ui, x, y, right, "Overlay ⚙", overlayMenu ? Ui.Kind.PRIMARY : Ui.Kind.SECONDARY, () -> overlayMenu = !overlayMenu);
+        x = place(ui, x, y, right, t("Анализ", "Analysis", "Analyse") + (on(Layer.ANALYSIS) ? " ✔" : ""), on(Layer.ANALYSIS) ? Ui.Kind.PRIMARY : Ui.Kind.SECONDARY,
+                () -> toggle(Layer.ANALYSIS));
+        x = place(ui, x, y, right, t("Инвентарь", "Inventory", "Inventar") + (on(Layer.INVENTORY) ? " ✔" : ""), on(Layer.INVENTORY) ? Ui.Kind.PRIMARY : Ui.Kind.SECONDARY,
+                () -> toggle(Layer.INVENTORY));
         x = place(ui, x, y, right, "+ Key", Ui.Kind.GHOST, this::addKey);
         if (path.usable()) x = place(ui, x, y, right, pathPlaying ? t("Путь ■", "Path ■", "Fahrt ■") : t("Путь ▶", "Path ▶", "Fahrt ▶"),
                 Ui.Kind.SECONDARY, this::togglePath);
         String hb = t("Хитбоксы", "Hitboxes", "Hitboxen"), ar = t("Лучи", "Rays", "Strahlen");
         if (x + font.width(hb) + font.width(ar) + 28 <= right) {
-            ui.chip(x, y + 2, font.width(hb) + 12, hb, hitboxes, () -> hitboxes = !hitboxes);
+            ui.chip(x, y + 2, font.width(hb) + 12, hb, on(Layer.HITBOXES), () -> toggle(Layer.HITBOXES));
             x += font.width(hb) + 16;
-            ui.chip(x, y + 2, font.width(ar) + 12, ar, aimRays, () -> aimRays = !aimRays);
+            ui.chip(x, y + 2, font.width(ar) + 12, ar, on(Layer.RAYS), () -> toggle(Layer.RAYS));
         }
         timeline(ui, 6, height - BAR_H + 2, width - 12);
-        String keys = t("пробел ▶ · ←/→ 5 с · ,/. тик · [ ] скорость · N/M раунд · C камера · V игрок · Tab анализ · I инвентарь · ↑/↓ события · T следы · G дистанция · K ключ, P путь · O/J/H",
-                "space ▶ · ←/→ 5 s · ,/. tick · [ ] speed · N/M round · C camera · V player · Tab analysis · I inventory · ↑/↓ events · T trails · G spacing · K key, P path · O/J/H",
-                "Leertaste ▶ · ←/→ 5 s · ,/. Tick · [ ] Tempo · N/M Runde · C Kamera · V Spieler · Tab Analyse · I Inventar · ↑/↓ Ereignisse · T Spuren · G Abstand · K Key, P Fahrt · O/J/H");
-        ui.text(Draw.ellipsize(font, keys, width - 12), 6, y - 14, 0xD0FFFFFF);
+        String keys = t("пробел ▶ · ←/→ 5 с · ,/. тик · [ ] скорость · N/M раунд · C камера · V игрок · U оверлей · Tab анализ · I инвентарь · ↑/↓ события · T следы · G дистанция · K ключ, P путь · O/J/H",
+                "space ▶ · ←/→ 5 s · ,/. tick · [ ] speed · N/M round · C camera · V player · U overlay · Tab analysis · I inventory · ↑/↓ events · T trails · G spacing · K key, P path · O/J/H",
+                "Leertaste ▶ · ←/→ 5 s · ,/. Tick · [ ] Tempo · N/M Runde · C Kamera · V Spieler · U Overlay · Tab Analyse · I Inventar · ↑/↓ Ereignisse · T Spuren · G Abstand · K Key, P Fahrt · O/J/H");
+        if (on(Layer.KEYS)) ui.text(Draw.ellipsize(font, keys, width - 12), 6, y - 14, 0xD0FFFFFF);
     }
 
     /** A button at x if it fits before right; returns the next x. */
@@ -546,8 +609,8 @@ public final class Replay3DScreen extends Screen {
             ui.g.pose().pushMatrix();
             ui.g.pose().translate(x + w + 2, y + 2);
             ui.g.pose().scale(1f);
-            if (!main.isEmpty()) ui.g.renderItem(main, 0, 0);
-            if (!off.isEmpty()) ui.g.renderItem(off, 17, 0);
+            if (on(Layer.ITEMS) && !main.isEmpty()) ui.g.renderItem(main, 0, 0);
+            if (on(Layer.ITEMS) && !off.isEmpty()) ui.g.renderItem(off, 17, 0);
             ui.g.pose().popMatrix();
             ui.text(Draw.ellipsize(font, name, w - 40), x + 5, y + 3, me ? 0xFF55FF55 : 0xFFFF7070);
             if (Float.isFinite(p.health())) {
@@ -705,6 +768,53 @@ public final class Replay3DScreen extends Screen {
         if (cam == Cam.FREE || cam == Cam.ORBIT) cam = Cam.THIRD;
     }
 
+    // ---------------------------------------------------------------- overlay menu
+
+    /** Checklist of every overlay element; changes apply at once and are remembered for the next replay. */
+    private void overlayMenu(Ui ui) {
+        var g = ui.g;
+        Layer[] all = Layer.values();
+        int colW = 170, rowH = 13;
+        int cols = width >= 2 * colW + 24 ? 2 : 1, rows = (all.length + cols - 1) / cols;
+        int w = cols * colW + 16, h = 34 + rows * rowH + 26;
+        int x0 = Math.max(4, (width - w) / 2), y0 = Math.max(4, (height - BAR_H - 20 - h) / 2);
+        // On top of everything else, text included.
+        g.nextStratum();
+        g.fill(0, 0, width, height, 0x60000000);
+        Draw.round(g, x0, y0, w, h, 5, 0xF0181C22);
+        ui.text(Theme.head(t("Оверлей", "Overlay", "Overlay")), x0 + 8, y0 + 7, 0xFFFFFFFF);
+        ui.textRight(t("клик: вкл/выкл · сохраняется", "click: on/off · remembered", "Klick: an/aus · wird gespeichert"), x0 + w - 8, y0 + 7, 0xFF909090);
+        // Clicks on the backdrop close the menu; the rows are added later so they win.
+        ui.click(0, 0, width, height, () -> overlayMenu = false);
+        ui.click(x0, y0, w, h, () -> { });
+        for (int i = 0; i < all.length; i++) {
+            Layer l = all[i];
+            int cx = x0 + 8 + (i / rows) * colW, cy = y0 + 24 + (i % rows) * rowH;
+            boolean onNow = on(l);
+            boolean hov = ui.hover(cx - 2, cy - 2, colW - 4, rowH);
+            if (hov) g.fill(cx - 2, cy - 2, cx + colW - 6, cy + rowH - 2, 0x30FFFFFF);
+            g.fill(cx, cy, cx + 9, cy + 9, 0xFF8B8B8B);
+            g.fill(cx + 1, cy + 1, cx + 8, cy + 8, onNow ? 0xFF55DD55 : 0xFF202020);
+            ui.text(Draw.ellipsize(font, l.label(), colW - 40), cx + 14, cy + 1, onNow ? 0xFFFFFFFF : 0xFF808080);
+            if (l.key != null) ui.textRight(l.key, cx + colW - 10, cy + 1, 0xFF707070);
+            ui.click(cx - 2, cy - 2, colW - 4, rowH, () -> toggle(l));
+        }
+        int by = y0 + h - 20;
+        String allOn = t("Всё вкл.", "All on", "Alles an"), minimal = t("Минимум", "Minimal", "Minimal"), def = t("Стандарт", "Default", "Standard"),
+                close = t("Готово", "Done", "Fertig");
+        int bx = x0 + 8;
+        ui.button(bx, by, ui.buttonWidth(allOn), 16, allOn, Ui.Kind.GHOST, true, () -> { off.clear(); save(); });
+        bx += ui.buttonWidth(allOn) + 4;
+        ui.button(bx, by, ui.buttonWidth(minimal), 16, minimal, Ui.Kind.GHOST, true, () -> {
+            off.clear();
+            for (Layer l : Layer.values()) if (l != Layer.PLAYERS && l != Layer.HITBOXES && l != Layer.MARKERS) off.add(l);
+            save();
+        });
+        bx += ui.buttonWidth(minimal) + 4;
+        ui.button(bx, by, ui.buttonWidth(def), 16, def, Ui.Kind.GHOST, true, () -> { off.clear(); off.add(Layer.INVENTORY); save(); });
+        ui.button(x0 + w - 8 - ui.buttonWidth(close), by, ui.buttonWidth(close), 16, close, Ui.Kind.PRIMARY, true, () -> overlayMenu = false);
+    }
+
     // ---------------------------------------------------------------- analysis
 
     private void addKey() {
@@ -771,6 +881,18 @@ public final class Replay3DScreen extends Screen {
         Draw.round(g, panelX, panelY, panelW, panelH, 4, 0xFF1C2228);
         int x = panelX + 6, y = panelY + 5, w = panelW - 12;
         ReplayAnalysis.RoundSummary r = ReplayAnalysis.round(model, time);
+        if (on(Layer.SUMMARY)) y = summary(ui, x, y, w, r);
+        if (on(Layer.ZONES) && r.zoned() > 0) y = zones(ui, x, y + 3, w, r);
+        if (!on(Layer.EVENTS)) return;
+        if (y > panelY + 6) {
+            y += 4;
+            g.fill(x, y, x + w, y + 1, 0x50FFFFFF);
+            y += 4;
+        }
+        events(ui, x, y, w);
+    }
+
+    private int summary(Ui ui, int x, int y, int w, ReplayAnalysis.RoundSummary r) {
         ui.text(Theme.head(t("Раунд ", "Round ", "Runde ") + r.index() + " / " + r.count()), x, y, 0xFFFFFFFF);
         ui.info(x + w - Ui.INFO, y - 1, t("Сводка текущего раунда. Цвет значения = источник: зелёный наблюдено, синий рассчитано, жёлтый оценка.",
                 "Summary of the current round. Value color = source: green observed, blue calculated, yellow estimated.",
@@ -789,10 +911,11 @@ public final class Replay3DScreen extends Screen {
             y = kv(ui, x, y, w, t("Тотемы / жемчуг / зелья (вы|они)", "Totems / pearls / pots (you|them)", "Totems / Perlen / Tränke (du|Gegner)"),
                     r.totemsYou() + "|" + r.totemsThem() + "  " + r.pearlsYou() + "|" + r.pearlsThem() + "  " + r.potsYou() + "|" + r.potsThem(), 0xFF55FF55);
         }
-        if (r.zoned() > 0) y = zones(ui, x, y + 3, w, r);
-        y += 4;
-        g.fill(x, y, x + w, y + 1, 0x50FFFFFF);
-        y += 4;
+        return y;
+    }
+
+    private void events(Ui ui, int x, int y, int w) {
+        var g = ui.g;
         ui.text(Theme.head(t("События", "Events", "Ereignisse")), x, y, 0xFFFFFFFF);
         ui.textRight(t("↑/↓ · клик", "↑/↓ · click", "↑/↓ · Klick"), x + w, y, 0xFF909090);
         y += 12;
@@ -1089,7 +1212,7 @@ public final class Replay3DScreen extends Screen {
     /** Text in the scene: spacing distance and the reach of fresh hits, placed by projecting into the view. */
     private void labels(Ui ui, UUID other) {
         if (!hud) return;
-        if (spacing && other != null && follow != null) {
+        if (on(Layer.SPACING) && other != null && follow != null) {
             PoseEvent.Pose p = model.poseAt(follow, time), q = model.poseAt(other, time);
             double d = ReplayAnalysis.spacing(model, follow, other, time);
             if (p != null && q != null && Double.isFinite(d)) {
@@ -1098,6 +1221,7 @@ public final class Replay3DScreen extends Screen {
             }
         }
         for (AttackEvent a : model.attacks()) {
+            if (!on(Layer.LABELS)) break;
             if (a.t() > time || time - a.t() > MARK_MS || a.outcome() != Outcome.HIT_CONFIRMED || !Double.isFinite(a.reach())) continue;
             PoseEvent.Pose p = model.poseAt(a.target(), time);
             if (p == null) continue;
@@ -1120,7 +1244,8 @@ public final class Replay3DScreen extends Screen {
             case 1 -> {
                 cam = Cam.FIRST;
                 selectRel(1);
-                inventory = true;
+                off.remove(Layer.INVENTORY);
+                overlayMenu = Boolean.getBoolean("combatdata.replayTestMenu");
             }
             case 2 -> cam = Cam.ORBIT;
             case 3 -> nextCam();
@@ -1134,6 +1259,10 @@ public final class Replay3DScreen extends Screen {
     @Override
     public boolean keyPressed(KeyEvent event) {
         int k = event.key();
+        if (overlayMenu && k == GLFW.GLFW_KEY_ESCAPE) {
+            overlayMenu = false;
+            return true;
+        }
         switch (k) {
             case GLFW.GLFW_KEY_SPACE -> togglePlay();
             case GLFW.GLFW_KEY_LEFT -> seek(time - SKIP_MS);
@@ -1146,13 +1275,14 @@ public final class Replay3DScreen extends Screen {
             case GLFW.GLFW_KEY_M -> round(1);
             case GLFW.GLFW_KEY_C -> nextCam();
             case GLFW.GLFW_KEY_V -> nextPlayer();
-            case GLFW.GLFW_KEY_O -> hitboxes = !hitboxes;
-            case GLFW.GLFW_KEY_J -> aimRays = !aimRays;
+            case GLFW.GLFW_KEY_O -> toggle(Layer.HITBOXES);
+            case GLFW.GLFW_KEY_J -> toggle(Layer.RAYS);
+            case GLFW.GLFW_KEY_U -> overlayMenu = !overlayMenu;
             case GLFW.GLFW_KEY_H, GLFW.GLFW_KEY_F1 -> hud = !hud;
-            case GLFW.GLFW_KEY_TAB -> analysis = !analysis;
-            case GLFW.GLFW_KEY_I -> inventory = !inventory;
-            case GLFW.GLFW_KEY_T -> trails = !trails;
-            case GLFW.GLFW_KEY_G -> spacing = !spacing;
+            case GLFW.GLFW_KEY_TAB -> toggle(Layer.ANALYSIS);
+            case GLFW.GLFW_KEY_I -> toggle(Layer.INVENTORY);
+            case GLFW.GLFW_KEY_T -> toggle(Layer.TRAILS);
+            case GLFW.GLFW_KEY_G -> toggle(Layer.SPACING);
             case GLFW.GLFW_KEY_K -> addKey();
             case GLFW.GLFW_KEY_P -> togglePath();
             case GLFW.GLFW_KEY_BACKSPACE -> {
@@ -1170,7 +1300,7 @@ public final class Replay3DScreen extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        if (event.button() == 0 && hud) {
+        if (event.button() == 0 && (hud || overlayMenu)) {
             for (int i = targets.size() - 1; i >= 0; i--) {
                 Ui.Target tg = targets.get(i);
                 if (tg.contains(event.x(), event.y())) {
@@ -1234,7 +1364,7 @@ public final class Replay3DScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        if (analysis && hud && mouseX >= panelX && mouseX < panelX + panelW && mouseY >= panelY && mouseY < panelY + panelH) {
+        if (on(Layer.ANALYSIS) && hud && mouseX >= panelX && mouseX < panelX + panelW && mouseY >= panelY && mouseY < panelY + panelH) {
             listScroll = Math.max(0, listScroll - (int) Math.signum(scrollY) * 3);
             return true;
         }

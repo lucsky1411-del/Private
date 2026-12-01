@@ -53,6 +53,8 @@ public final class Settings {
     public boolean recordPositions = true;
     /** Game-mode actions (pearls, potions, totems, crystals...) and inventory snapshots for mode detection. */
     public boolean recordActions = true;
+    /** 3D replay overlay elements the player switched off (names of Replay3DScreen.Layer). */
+    public java.util.List<String> replayHidden = new java.util.ArrayList<>(java.util.List.of("INVENTORY"));
     public boolean recordInput = true, recordKnockback = true, recordTaken = true;
     public static final int REC_FULL = 0, REC_LITE = 1, REC_CUSTOM = 2;
     public boolean fightSummary = true;
@@ -346,6 +348,7 @@ public final class Settings {
         tradeByWeight = c.tradeByWeight;
         recordPositions = c.recordPositions;
         recordActions = c.recordActions;
+        replayHidden = new java.util.ArrayList<>(c.replayHidden);
         recordInput = c.recordInput;
         recordKnockback = c.recordKnockback;
         recordTaken = c.recordTaken;
@@ -447,6 +450,7 @@ public final class Settings {
         m.put("tradeByWeight", tradeByWeight);
         m.put("recordPositions", recordPositions);
         m.put("recordActions", recordActions);
+        m.put("replayHidden", new java.util.ArrayList<Object>(replayHidden));
         m.put("recordInput", recordInput);
         m.put("recordKnockback", recordKnockback);
         m.put("recordTaken", recordTaken);
@@ -529,6 +533,10 @@ public final class Settings {
         if (m.get("tradeByWeight") instanceof Boolean b) s.tradeByWeight = b;
         if (m.get("recordPositions") instanceof Boolean b) s.recordPositions = b;
         if (m.get("recordActions") instanceof Boolean b) s.recordActions = b;
+        if (m.get("replayHidden") instanceof java.util.List<?> l) {
+            s.replayHidden = new java.util.ArrayList<>();
+            for (Object o : l) if (o != null) s.replayHidden.add(o.toString());
+        }
         if (m.get("recordInput") instanceof Boolean b) s.recordInput = b;
         if (m.get("recordKnockback") instanceof Boolean b) s.recordKnockback = b;
         if (m.get("recordTaken") instanceof Boolean b) s.recordTaken = b;

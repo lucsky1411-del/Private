@@ -32,6 +32,9 @@ statistics and charts in game. It only observes: nothing is sent over the networ
 - Inventory (I): your whole inventory at every moment of the fight like the game shows it (hotbar with the slot in
   hand, armor, offhand, counts, durability) and what was used this round. Opponents' inventories are not sent to
   the client; for them only hands and armor are shown.
+- Overlay menu (U or "Overlay ⚙"): switch every element of the replay overlay on or off (analysis panel and its
+  parts, players, held items, inventory, combo, name tags, hitboxes, look, hit lines, markers, labels, spacing,
+  trails, held item, key help); remembered for the next replay. Presets: all on, minimal, default.
 - Replay: actions as tags over the players and marks on the timeline, a "this moment" panel with the evidence of each
   event, 0.1x–4x speed and keys (space, ←/→ 5 s, , . one tick, [ ] speed, N/M round).
 - Optional HUD indicators, each movable and resizable: exact health, reach of the last hit, combo, ping,
